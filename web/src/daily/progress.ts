@@ -34,6 +34,18 @@ export function streak(game: DailyGame, today: string): number {
   return n
 }
 
+/** Days in a row with at least one daily finished, ending today (or yesterday). */
+export function streakAny(today: string): number {
+  const any = (d: string) => getRecord('deepcut', d).done || getRecord('roulette', d).done
+  let d = any(today) ? today : addDays(today, -1)
+  let n = 0
+  while (any(d) && n < 3650) {
+    n++
+    d = addDays(d, -1)
+  }
+  return n
+}
+
 /** A random id for this browser, so one device posts one score per puzzle. Not tied to anything else. */
 export function deviceId(): string {
   let id = store.get<string | null>('device', null)

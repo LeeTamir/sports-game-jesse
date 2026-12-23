@@ -7,7 +7,7 @@ import type { StandingState } from '../daily/useStanding'
 const MIN_FOR_PERCENTILE = 20
 const MAX_BINS = 20
 
-interface Bin {
+export interface Bin {
   lo: number
   hi: number
   players: number
@@ -17,7 +17,7 @@ interface Bin {
   beaten: boolean
 }
 
-function makeBins(counts: ScoreCounts, score: number, higherIsBetter: boolean): Bin[] {
+export function makeBins(counts: ScoreCounts, score: number, higherIsBetter: boolean): Bin[] {
   const scores = counts.map(([s]) => s).concat(score)
   const min = Math.min(...scores)
   const max = Math.max(...scores)
@@ -34,6 +34,36 @@ function makeBins(counts: ScoreCounts, score: number, higherIsBetter: boolean): 
 }
 
 const fmt = (n: number) => n.toLocaleString()
+
+/**
+ * The short form of a standing: "Top x%" in the top half; below that "Better than x%" (it reads
+ * better than "Top 93%"); a plain place while too few have played for a percentile to mean much.
+ */
+export function standingLabel({ n, place, top, better, score, counts }: Standing): string {
+  if (n === 1) return 'First to finish'
+  if (n < MIN_FOR_PERCENTILE) return `#${place} of ${n}`
+  if (top <= 50) return `Top ${top}%`
+  const tied = counts.find(([s]) => s === score)?.[1] ?? 1
+  const beat = Math.floor(((n - better - tied) / n) * 100)
+  return beat >= 1 ? `Better than ${beat}%` : `#${fmt(place)} of ${fmt(n)}`
+}
+
+/** A small histogram of today's scores with yours marked, for the home screen. */
+export function MiniHistogram({ standing, higherIsBetter, className = '' }: { standing: Standing; higherIsBetter: boolean; className?: string }) {
+  const bins = makeBins(standing.counts, standing.score, higherIsBetter)
+  const peak = Math.max(1, ...bins.map((b) => b.players))
+  return (
+    <span aria-hidden className={`flex h-5 items-end gap-px ${className}`}>
+      {bins.map((b, i) => (
+        <span
+          key={i}
+          className={`block min-w-0 flex-1 rounded-t-[2px] ${b.you ? 'bg-accent' : b.beaten ? 'bg-[color-mix(in_srgb,var(--ink)_24%,var(--surface))]' : 'bg-[color-mix(in_srgb,var(--ink)_9%,var(--surface))]'}`}
+          style={{ height: b.players ? `${Math.max(b.you ? 35 : 12, (b.players / peak) * 100)}%` : '0%' }}
+        />
+      ))}
+    </span>
+  )
+}
 
 /**
  * Where today's score landed among everyone who played: a "Top x%" headline and a histogram of the
@@ -73,7 +103,7 @@ export function DailyStanding({ state, higherIsBetter, unit, onRetry }: { state:
 }
 
 function StandingBody({ standing, higherIsBetter, unit }: { standing: Standing; higherIsBetter: boolean; unit: string }) {
-  const { n, place, top, score, counts } = standing
+  const { n, place, score, counts } = standing
   const bins = useMemo(() => makeBins(counts, score, higherIsBetter), [counts, score, higherIsBetter])
   const youIndex = bins.findIndex((b) => b.you)
   const [focus, setFocus] = useState<number | null>(null)
@@ -82,10 +112,7 @@ function StandingBody({ standing, higherIsBetter, unit }: { standing: Standing; 
   const range = (b: Bin) => (b.lo === b.hi ? `${fmt(b.lo)}` : `${fmt(b.lo)}–${fmt(b.hi)}`)
 
   const enough = n >= MIN_FOR_PERCENTILE
-  // "Top x%" for the top half; below that, the share of players you beat reads better than "Top 93%"
-  const tied = counts.find(([s]) => s === score)?.[1] ?? 1
-  const beat = Math.floor(((n - standing.better - tied) / n) * 100)
-  const headline = n === 1 ? 'First to finish' : !enough ? `#${place} of ${n}` : top <= 50 ? `Top ${top}%` : beat >= 1 ? `Better than ${beat}%` : `#${fmt(place)} of ${fmt(n)}`
+  const headline = standingLabel(standing)
   const sub =
     n === 1
       ? 'You set the bar today. Check back later to see where you land.'
