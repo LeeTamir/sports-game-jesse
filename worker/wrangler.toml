@@ -1,0 +1,17 @@
+# Scores API for the daily challenges. Deployed by .github/workflows/worker.yml, which also creates the
+# D1 database on the first run and writes its id below.
+name = "box-score-daily"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+send_metrics = false
+
+[vars]
+# where the site serves the daily puzzle files (the deploy overrides this with the real Pages address)
+PUZZLE_BASE = "http://127.0.0.1:5173/data/daily"
+ALLOWED_ORIGINS = "https://leetamir.github.io,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "box-score-daily"
+database_id = "00000000-0000-0000-0000-000000000000"

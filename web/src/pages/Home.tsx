@@ -1,6 +1,11 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Chevron, OptionList, Sheet } from '../components/ui'
+import { DAILY_PATH, dayLabel } from '../components/DailyBits'
+import { getRecord, streak } from '../daily/progress'
+import { standingFor } from '../daily/score'
+import { localDate, puzzleNumber, type DailyGame, type DailyPuzzle } from '../daily/types'
+import { loadDaily } from '../data/loader'
 import { useMeta } from '../data/useLeague'
 import { store, type HistoryItem } from '../lib/storage'
 import { useTheme, type Theme } from '../lib/theme'
@@ -73,8 +78,11 @@ export default function Home() {
       </div>
 
       <h1 className="title mt-7 text-4xl leading-tight">Pick a game</h1>
-      <p className="mt-1.5 mb-6 text-dim">One phone, passed around. 1–6 players.</p>
+      <p className="mt-1.5 mb-6 text-dim">Today’s puzzles, or one phone passed around.</p>
 
+      <DailyCards />
+
+      <h2 className="label mb-2">Pass and play · 1–6 players</h2>
       <nav aria-label="Games" className="space-y-2.5">
         {GAMES.map((g) => (
           <Link key={g.to} to={g.to} className="card flex items-center gap-3.5 p-3.5 transition hover:border-faint active:scale-[0.99]">
@@ -148,5 +156,55 @@ export default function Home() {
         </div>
       </Sheet>
     </div>
+  )
+}
+
+const DAILY_CARDS: { game: DailyGame; title: string; unit: string }[] = [
+  { game: 'deepcut', title: 'Deep Cut', unit: 'pts' },
+  { game: 'roulette', title: 'Roulette', unit: 'off' },
+]
+
+/** Today's two shared puzzles, with where this device stands on each. */
+function DailyCards() {
+  const [date] = useState(localDate)
+  const [puzzle, setPuzzle] = useState<DailyPuzzle | null>(null)
+  useEffect(() => {
+    loadDaily(date).then(setPuzzle, () => setPuzzle(null))
+  }, [date])
+  const number = puzzleNumber(date)
+  if (number < 1) return null
+  return (
+    <section aria-label="Daily puzzles" className="mb-7">
+      <div className="mb-2 flex items-baseline justify-between">
+        <h2 className="label">Daily · #{number}</h2>
+        <span className="text-[13px] text-dim">{dayLabel(date)}</span>
+      </div>
+      <div className="grid grid-cols-2 gap-2.5">
+        {DAILY_CARDS.map(({ game, title, unit }) => {
+          const r = getRecord(game, date)
+          const score = r.serverScore ?? r.score
+          const st = r.done && r.counts && score != null ? standingFor(game, score, r.counts) : null
+          const run = streak(game, date)
+          const league = puzzle?.[game].league
+          return (
+            <Link key={game} to={DAILY_PATH[game]} className="card flex flex-col p-3.5 transition hover:border-faint active:scale-[0.99]">
+              <span className="flex h-4 items-center justify-between text-[12px] font-medium tracking-wide text-dim">
+                {league?.toUpperCase()}
+                {r.done && (
+                  <svg aria-label="Done" viewBox="0 0 16 16" className="size-4 text-good" fill="none" stroke="currentColor" strokeWidth={2}>
+                    <path d="M3.5 8.5l3 3 6-7" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                )}
+              </span>
+              <span className="mt-1.5 text-lg font-semibold tracking-[-0.01em]">{title}</span>
+              <span className={`mt-0.5 text-sm ${r.done ? 'tabnum' : 'font-medium text-accent'}`}>
+                {r.done ? `${score} ${unit}${st && st.n >= 20 && st.top <= 50 ? ` · Top ${st.top}%` : ''}` : r.picks.length ? 'Continue' : 'Play today’s'}
+              </span>
+              <span className="mt-0.5 text-[13px] text-dim">{run > 0 ? `${run}-day streak` : 'Same for everyone'}</span>
+            </Link>
+          )
+        })}
+      </div>
+    </section>
   )
 }

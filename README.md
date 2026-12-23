@@ -23,8 +23,11 @@ web/                 Vite + React 19 + TypeScript + Tailwind v4 + Motion
   src/engine/        pure, seeded game rules for all three games (+ unit tests)
   src/components/    search combobox, ladder, spinning reel, flip card, court/field, handoff curtain
   src/pages/         one page per game
+  src/daily/         daily puzzles: generator, frozen answer keys, scoring shared with the API, progress
   src/lib/storage.ts the only place that persists anything (swap for an account backend later)
-.github/workflows/   CI, and a daily data refresh that commits new JSON
+  scripts/daily.ts   writes public/data/daily/YYYY-MM-DD.json a week ahead (npm run daily)
+worker/              Cloudflare Worker + D1: the daily scores API behind "Top x%"
+.github/workflows/   CI, Pages deploy, the Worker deploy, and a daily refresh that commits new JSON
 docs/LICENSING.md    what each data source allows; read before launch
 ```
 
@@ -50,6 +53,16 @@ cd ../pipeline && pip install -r requirements.txt && python build.py   # rebuild
 2. In the repo: **Settings > Pages > Source: GitHub Actions**.
 3. `.github/workflows/deploy.yml` builds `web/` and publishes it on every push to `main`. The site is served at `https://<user>.github.io/<repo>/`; the build sets the base path from the repo name. For a custom domain or a `<user>.github.io` repo, change `BASE_PATH` to `/` in that workflow.
 4. `.github/workflows/refresh-data.yml` runs every morning, commits new stats, and then calls the deploy workflow (commits made by a workflow don't trigger other workflows on their own). It needs **Settings > Actions > General > Workflow permissions: Read and write**.
+
+5. **Daily leaderboard (Cloudflare).** Add repo secrets `CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" template plus Account > D1 > Edit) and `CLOUDFLARE_ACCOUNT_ID`, and open Workers & Pages once so the account has a workers.dev subdomain. `.github/workflows/worker.yml` creates the D1 database on its first run, applies `worker/schema.sql` and deploys the Worker; the Pages build looks up its address. Without the secrets, the dailies still play, just without "Top x%".
+
+## Daily puzzles
+
+- One Deep Cut and one Roulette a day, the same for everyone, numbered from #1 on 2026-12-23. Each player's puzzle changes at their local midnight.
+- The refresh job writes each day's file a week ahead from completed seasons only, seeded by the date. A file is never rewritten, so its answer key is frozen.
+- The browser plays with the normal game engines; on finishing it posts its picks (not a score) to the Worker, which re-scores them with `web/src/daily/score.ts` against the same file. A test plays random games through the engines and checks both always agree.
+- One score per device per puzzle (a random ID in localStorage), at most 25 per network per puzzle (stored as a salted hash), and submissions only within a day or two of the puzzle's date.
+- Local run: `cd worker && npm install && npx wrangler d1 execute box-score-daily --local --file=schema.sql && npx wrangler dev`, then `VITE_DAILY_API=http://127.0.0.1:8787 npm run dev` in `web/` (open the site at 127.0.0.1:5173).
 
 `web/public/_redirects` and `web/vercel.json` are there if you ever host on Netlify, Cloudflare Pages or Vercel instead.
 

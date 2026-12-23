@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Handoff, RankReveal, SpinReels } from '../components/Moments'
 import { Avatar, TeamChip } from '../components/PlayerBits'
 import { PlayerSearch } from '../components/PlayerSearch'
@@ -19,7 +19,7 @@ import type { GamePlayer } from '../engine/types'
 import { rouletteTone, type ResultModel } from '../lib/results'
 import { recordGame, store } from '../lib/storage'
 
-interface Setup {
+export interface Setup {
   league: League
   from: number
   to: number
@@ -29,9 +29,9 @@ interface Setup {
   rounds: number
 }
 
-type Stage = 'spin' | 'handoff' | 'guess' | 'reveal'
+export type Stage = 'spin' | 'handoff' | 'guess' | 'reveal'
 
-interface Game {
+export interface Game {
   setup: Setup
   state: RouletteState
   rankings: Record<string, Ranking>
@@ -51,7 +51,7 @@ const setupKey = (s: Setup) => `roulette.best.${hashString(JSON.stringify([s.lea
 const basisOf = (s: Setup): Basis => (s.league === 'nba' ? s.basis : 'total')
 
 /** played[round][player] costs from the game history. */
-const playedCosts = (s: RouletteState) => s.history.map((h) => s.players.map((_, i) => h.guesses[i]?.cost ?? h.round.max))
+export const playedCosts = (s: RouletteState) => s.history.map((h) => s.players.map((_, i) => h.guesses[i]?.cost ?? h.round.max))
 
 export default function RoulettePage() {
   const [setup, setSetup] = useState<Setup>(() => {
@@ -164,13 +164,16 @@ function RoundProgress({ state }: { state: RouletteState }) {
   )
 }
 
-function RoulettePlay({
+/** The play screen. The daily wraps it, passing its own rounds, results and back button. */
+export function RoulettePlay({
   game,
   data,
   setGame,
   nextRound,
   onSetup,
   onAgain,
+  confirmLeave = true,
+  renderResults,
 }: {
   game: Game
   data: LeagueData
@@ -178,6 +181,8 @@ function RoulettePlay({
   nextRound: (g: Game, d: LeagueData) => Promise<Game>
   onSetup: () => void
   onAgain: () => void
+  confirmLeave?: boolean
+  renderResults?: (g: Game) => ReactNode
 }) {
   const { state, setup } = game
   const [spun, setSpun] = useState(false)
@@ -197,12 +202,12 @@ function RoulettePlay({
     window.scrollTo({ top: 0 })
   }, [game.stage, state.history.length])
 
-  if (state.phase === 'over') return <RouletteResults game={game} data={data} onAgain={onAgain} onSetup={onSetup} />
+  if (state.phase === 'over') return renderResults?.(game) ?? <RouletteResults game={game} data={data} onAgain={onAgain} onSetup={onSetup} />
   if (!cur || !round || !ranking) return <Spinner />
 
   const guesser = state.players[cur.order[Math.min(cur.turn, cur.order.length - 1)]]
   const first = state.players[cur.order[0]]
-  const top = <TopBar back={() => confirm('Leave this game?') && onSetup()} backLabel="Leave game" right={<RoundProgress state={state} />} />
+  const top = <TopBar back={() => (!confirmLeave || confirm('Leave this game?')) && onSetup()} backLabel="Leave game" right={<RoundProgress state={state} />} />
 
   const onPick = (p: PlayerInfo) => {
     const r = submitGuess(state, p.id, ranking.explain(p.id))

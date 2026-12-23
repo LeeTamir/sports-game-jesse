@@ -1,4 +1,8 @@
-import type { BidPoolFile, League, Meta, PhotoCredit, PlayerInfo, Season, SeasonFile, SeasonRow } from './types'
+import { decodeSeason } from './decode'
+import type { DailyPuzzle } from '../daily/types'
+import type { BidPoolFile, League, Meta, PhotoCredit, PlayerInfo, Season, SeasonFile } from './types'
+
+export { decodeSeason }
 
 const BASE = `${import.meta.env.BASE_URL}data`
 const cache = new Map<string, Promise<unknown>>()
@@ -28,19 +32,6 @@ export function loadPlayers(league: League): Promise<Map<string, PlayerInfo>> {
   return p
 }
 
-export function decodeSeason(f: SeasonFile): Season {
-  const rows: SeasonRow[] = f.rows.map((r) => {
-    const stats: Record<string, number | null> = {}
-    f.cols.forEach((c, i) => {
-      if (c !== 'g') stats[c] = r[i + 2] as number | null
-    })
-    const gi = f.cols.indexOf('g')
-    return { id: r[0] as string, team: (r[1] as string) ?? '', g: (r[gi + 2] as number) ?? 0, stats }
-  })
-  const { cols: _c, rows: _r, ...meta } = f
-  return { ...meta, rows, byId: new Map(rows.map((r) => [r.id, r])) }
-}
-
 const seasonCache = new Map<string, Promise<Season>>()
 export function loadSeason(league: League, season: number): Promise<Season> {
   const key = `${league}/${season}`
@@ -59,3 +50,6 @@ export const loadSeasons = (league: League, seasons: number[]) =>
 export const loadBidPool = (league: League) => getJSON<BidPoolFile>(`bid/${league}.json`)
 
 export const loadCredits = (league: League) => getJSON<PhotoCredit[]>(`credits/${league}.json`)
+
+/** Today's shared puzzle, written ahead of time by the daily generator (web/scripts/daily.ts). */
+export const loadDaily = (date: string) => getJSON<DailyPuzzle>(`daily/${date}.json`)

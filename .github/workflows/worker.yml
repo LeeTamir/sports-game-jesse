@@ -1,0 +1,58 @@
+# Deploys the daily scores API (worker/) to Cloudflare Workers, with its D1 database.
+# Needs repo secrets CLOUDFLARE_API_TOKEN (Workers Scripts + D1 edit) and CLOUDFLARE_ACCOUNT_ID.
+# The first run creates the database; every run applies schema.sql (safe to repeat).
+name: Deploy daily API
+on:
+  push:
+    branches: [main]
+    paths:
+      - worker/**
+      - web/src/daily/score.ts
+      - web/src/daily/types.ts
+      - .github/workflows/worker.yml
+  workflow_dispatch:
+
+concurrency:
+  group: worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - name: Find or create the D1 database
+        run: |
+          find_id() { npx wrangler d1 list --json | jq -r '.[] | select(.name == "box-score-daily") | (.uuid // .id)' | head -n1; }
+          id="$(find_id)"
+          if [ -z "$id" ]; then
+            npx wrangler d1 create box-score-daily --update-config=false
+            id="$(find_id)"
+          fi
+          test -n "$id"
+          sed -i "s/^database_id = .*/database_id = \"$id\"/" wrangler.toml
+      - name: Apply the schema
+        run: npx wrangler d1 execute box-score-daily --remote --file=schema.sql --yes
+      - name: Deploy
+        run: npx wrangler deploy --var "PUZZLE_BASE:https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/daily"
+      - name: Smoke test
+        run: |
+          sub="$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain')"
+          url="https://box-score-daily.$sub.workers.dev"
+          echo "API: $url"
+          for i in 1 2 3 4 5 6; do curl -fsS "$url/" && exit 0; sleep 10; done
+          exit 1

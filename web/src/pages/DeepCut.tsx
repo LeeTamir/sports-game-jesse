@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Flash, RankReveal } from '../components/Moments'
 import { Avatar, TeamChip } from '../components/PlayerBits'
 import { PlayerSearch } from '../components/PlayerSearch'
@@ -18,7 +18,7 @@ import type { GamePlayer } from '../engine/types'
 import { deepCutTone, type ResultModel } from '../lib/results'
 import { recordGame, store } from '../lib/storage'
 
-interface Setup {
+export interface Setup {
   league: League
   from: number
   to: number
@@ -29,7 +29,7 @@ interface Setup {
   showValues: boolean
 }
 
-interface Game {
+export interface Game {
   setup: Setup
   ranking: Ranking
   title: string
@@ -150,7 +150,24 @@ export default function DeepCutPage() {
   )
 }
 
-function DeepCutPlay({ game, data, onChange, onAgain, onSetup }: { game: Game; data: LeagueData; onChange: (g: Game) => void; onAgain: () => void; onSetup: () => void }) {
+/** The play screen. The daily wraps it, passing its own results and back button. */
+export function DeepCutPlay({
+  game,
+  data,
+  onChange,
+  onAgain,
+  onSetup,
+  backLabel = 'Back to setup',
+  renderResults,
+}: {
+  game: Game
+  data: LeagueData
+  onChange: (g: Game) => void
+  onAgain: () => void
+  onSetup: () => void
+  backLabel?: string
+  renderResults?: (g: Game) => ReactNode
+}) {
   const { state, ranking, setup } = game
   const league = setup.league
   const basis = ranking.basis
@@ -187,7 +204,7 @@ function DeepCutPlay({ game, data, onChange, onAgain, onSetup }: { game: Game; d
   const found = Object.keys(state.found).length
   return (
     <div>
-      <TopBar back={onSetup} backLabel="Back to setup" right={`${data.meta.name} · ${game.rangeLabel} · Top ${state.depth}`} />
+      <TopBar back={onSetup} backLabel={backLabel} right={`${data.meta.name} · ${game.rangeLabel} · Top ${state.depth}`} />
       <h1 className="title mt-1 mb-3.5 text-[28px] leading-tight">{game.title}</h1>
 
       <Scoreboard state={state} />
@@ -211,7 +228,7 @@ function DeepCutPlay({ game, data, onChange, onAgain, onSetup }: { game: Game; d
           </button>
         </div>
       ) : (
-        <DeepCutResults game={game} onAgain={onAgain} onSetup={onSetup} />
+        (renderResults?.(game) ?? <DeepCutResults game={game} onAgain={onAgain} onSetup={onSetup} />)
       )}
 
       <div className="mt-6 mb-2 flex items-center justify-between">

@@ -1,5 +1,5 @@
-# Refreshes the in-progress NBA and NFL seasons once a day, commits the new JSON, then redeploys
-# GitHub Pages so the site's "as of" date moves forward automatically.
+# Refreshes the in-progress NBA and NFL seasons once a day, writes the upcoming daily puzzles, commits
+# the new JSON, then redeploys GitHub Pages so the site's "as of" date moves forward automatically.
 name: Refresh data
 on:
   schedule:
@@ -36,6 +36,14 @@ jobs:
       - name: Build data
         working-directory: pipeline
         run: python build.py
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Write the daily puzzles (a week ahead; existing days are never rewritten)
+        working-directory: web
+        run: npm ci && npm run daily
       - name: Commit if changed
         id: commit
         run: |
@@ -59,3 +67,4 @@ jobs:
       pages: write
       id-token: write
     uses: ./.github/workflows/deploy.yml
+    secrets: inherit

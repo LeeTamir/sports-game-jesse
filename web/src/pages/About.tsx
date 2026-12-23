@@ -64,6 +64,15 @@ export default function About() {
           <li>Clues come from the same data: awards, league-leading seasons, draft slot, teams, career numbers and listed height.</li>
         </ul>
       </section>
+      <section className="card space-y-2 p-4 text-sm">
+        <h2 className="text-lg font-semibold">Daily puzzles</h2>
+        <ul className="list-disc space-y-1 pl-5">
+          <li>Everyone gets the same Deep Cut and Roulette each day. Your puzzle changes at your own midnight.</li>
+          <li>Puzzles use completed seasons only, and each day’s answers are fixed when the puzzle is made, so a stat correction can’t change a game in progress.</li>
+          <li>When you finish, your picks go to a small scores server that re-scores them and saves only the score, under a random ID this browser made up. There are no accounts and nothing that identifies you. Your network address is stored only as a one-way hash, to stop one network from flooding the leaderboard.</li>
+          <li>“Top x%” is your place among everyone who has finished so far today (ties share a place). With fewer than 20 players it shows your place instead.</li>
+        </ul>
+      </section>
       <p className="text-center text-xs text-dim">Not affiliated with or endorsed by the NBA, NFL, or any team. Team names and abbreviations are used for identification only.</p>
     </div>
   )

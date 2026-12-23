@@ -35,11 +35,28 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npx vitest run
+      - name: Find the daily scores API
+        # The Worker lives at box-score-daily.<your workers.dev subdomain>. A repo variable DAILY_API_URL
+        # overrides the lookup; with neither, the dailies still play, just without the leaderboard.
+        id: api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DAILY_API_URL: ${{ vars.DAILY_API_URL }}
+        run: |
+          url="$DAILY_API_URL"
+          if [ -z "$url" ] && [ -n "$CLOUDFLARE_API_TOKEN" ]; then
+            sub="$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty' || true)"
+            if [ -n "$sub" ]; then url="https://box-score-daily.$sub.workers.dev"; fi
+          fi
+          echo "Daily API: ${url:-none}"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
       - name: Build
         # Project sites live at /<repo>/. For a custom domain or a <user>.github.io repo, set BASE_PATH to /.
         run: npx tsc -b && npx vite build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
+          VITE_DAILY_API: ${{ steps.api.outputs.url }}
       - name: SPA fallback so deep links like /deep-cut load the app
         run: cp dist/index.html dist/404.html
       - uses: actions/upload-pages-artifact@v5
