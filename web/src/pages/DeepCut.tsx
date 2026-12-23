@@ -29,6 +29,16 @@ export interface Setup {
   showValues: boolean
 }
 
+/** "Passing TDs" -> "passing TDs", "3-Pointers Made" -> "3-pointers made": lower case, acronyms kept. */
+export const lowerStat = (title: string) => title.split(' ').map((w) => (/[A-Z]{2}/.test(w) ? w : w.toLowerCase())).join(' ')
+
+/** "2004-05" -> "2004-05 season"; "2000-01 – 2009-10 · combined" -> "2000-01 to 2009-10, combined". */
+export function seasonLine(rangeLabel: string): string {
+  const [range, how] = rangeLabel.split(' · ')
+  const words: Record<string, string> = { combined: 'combined', average: 'per-game average', 'best season': 'best single season' }
+  return how ? `${range.replace(' – ', ' to ')}, ${words[how] ?? how}` : `${range} season`
+}
+
 export interface Game {
   setup: Setup
   ranking: Ranking
@@ -204,8 +214,11 @@ export function DeepCutPlay({
   const found = Object.keys(state.found).length
   return (
     <div>
-      <TopBar back={onSetup} backLabel={backLabel} right={`${data.meta.name} · ${game.rangeLabel} · Top ${state.depth}`} />
-      <h1 className="title mt-1 mb-3.5 text-[28px] leading-tight">{game.title}</h1>
+      <TopBar back={onSetup} backLabel={backLabel} />
+      <h1 className="title mt-1 text-[28px] leading-tight">
+        {data.meta.name} top {state.depth} in {lowerStat(game.title)}
+      </h1>
+      <p className="mt-1 mb-4 text-[17px] text-dim">{seasonLine(game.rangeLabel)}</p>
 
       <Scoreboard state={state} />
 

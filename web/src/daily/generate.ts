@@ -30,9 +30,55 @@ function weighted<T>(rng: Rng, items: [T, number][]): T {
 /** Completed seasons only: an in-progress season's numbers move every day. */
 const completed = (src: SeasonSource, league: League) => src.meta.leagues[league].seasons.filter((s) => s.complete)
 
-/** How often a stat comes up: the headline stats most, the niche ones (minutes, turnovers, free throws) least. */
-const STAT_WEIGHT: Record<string, number> = { pts: 4, trb: 3, ast: 3, pass_yds: 3, rush_yds: 3, rec_yds: 3, pass_td: 2, rec: 2, sacks: 2, mp: 0.5, tov: 0.5, ft: 0.5, fgm: 0.5 }
-const statWeight = (k: string) => STAT_WEIGHT[k] ?? 1
+/**
+ * The stats a daily may ask about, and how often. Anything not listed never comes up: minutes, solo
+ * tackles, defensive interceptions and field goals are left out.
+ * - recent: only from the last N completed seasons (who led the league in sacks in 2003?)
+ * - since: not before this season (three-pointers were a novelty until the mid-'90s)
+ * - spanOnly: Deep Cut only over several seasons; one season's top 50 runs into backups and ties
+ *   (the 50th-most passing yards in a season is a few hundred)
+ * A weight under 1 marks a niche stat: Roulette asks about it at most once.
+ */
+interface DailyStat {
+  weight: number
+  recent?: number
+  since?: number
+  spanOnly?: boolean
+}
+export const DAILY_STATS: Record<League, Record<string, DailyStat>> = {
+  nba: {
+    pts: { weight: 4 },
+    trb: { weight: 3 },
+    ast: { weight: 3 },
+    stl: { weight: 1 },
+    blk: { weight: 1 },
+    fg3: { weight: 1.5, since: 1995 },
+    ft: { weight: 0.5 },
+    tov: { weight: 0.5 },
+  },
+  nfl: {
+    pass_yds: { weight: 3, spanOnly: true },
+    pass_td: { weight: 2, spanOnly: true },
+    int_thrown: { weight: 0.5, spanOnly: true },
+    rush_yds: { weight: 3 },
+    rush_td: { weight: 1 },
+    rec: { weight: 2 },
+    rec_yds: { weight: 3 },
+    rec_td: { weight: 1 },
+    sacks: { weight: 1.5, recent: 5 },
+  },
+}
+const statWeight = (league: League, k: string) => DAILY_STATS[league][k]?.weight ?? 0
+
+/** Whether a daily may ask about this stat over these seasons (last: the latest completed season). */
+export function dailyStatOk(league: League, stat: string, from: number, to: number, last: number, game: 'deepcut' | 'roulette'): boolean {
+  const d = DAILY_STATS[league][stat]
+  if (!d) return false
+  if (d.recent != null && from <= last - d.recent) return false
+  if (d.since != null && from < d.since) return false
+  if (d.spanOnly && game === 'deepcut' && from === to) return false
+  return true
+}
 
 type Span = [from: number, to: number]
 
@@ -66,13 +112,14 @@ function pickSpan(rng: Rng, league: League, seasons: SeasonMeta[]): Span {
 async function deepCut(date: string, league: League, src: SeasonSource): Promise<DailyDeepCut> {
   const rng = makeRng(hashString(`deepcut:${date}`))
   const seasons = completed(src, league)
+  const last = seasons[seasons.length - 1].season
   for (let attempt = 0; attempt < 60; attempt++) {
     const [from, to] = pickSpan(rng, league, seasons)
     const span = seasons.filter((s) => s.season >= from && s.season <= to)
     // a stat every season of the span recorded, so nobody's era is half-counted
-    const stats = STATS[league].map((d) => d.key).filter((k) => span.every((s) => s.stats.includes(k)))
+    const stats = STATS[league].map((d) => d.key).filter((k) => span.every((s) => s.stats.includes(k)) && dailyStatOk(league, k, from, to, last, 'deepcut'))
     if (!stats.length) continue
-    const stat = weighted(rng, stats.map((k) => [k, statWeight(k)]))
+    const stat = weighted(rng, stats.map((k) => [k, statWeight(league, k)]))
     // per game for some single NBA seasons; totals over a span read best ("most rebounds in the 2000s")
     const basis: Basis = league === 'nba' && from === to && rng.next() < 0.5 ? 'pergame' : 'total'
     const loaded = await Promise.all(span.map((s) => src.season(league, s.season)))
@@ -91,15 +138,19 @@ async function roulette(date: string, league: League, src: SeasonSource): Promis
   // recent enough that people know the players: the last 25 NBA seasons, every NFL season (1999 on)
   const seasons = league === 'nba' ? all.filter((s) => s.season > last - 25) : all
   const basis: Basis = league === 'nba' ? 'pergame' : 'total'
-  const keys = new Set(STATS[league].map((d) => d.key))
-  const combos = rng.shuffle(seasons.flatMap((m) => m.stats.filter((k) => keys.has(k)).map((stat) => ({ season: m.season, stat }))))
+  // a shuffle weighted by stat (the headline stats come up most), keyed u^(1/w) and sorted
+  const combos = seasons
+    .flatMap((m) => m.stats.filter((k) => dailyStatOk(league, k, m.season, m.season, last, 'roulette')).map((stat) => ({ season: m.season, stat })))
+    .map((c) => ({ c, key: rng.next() ** (1 / statWeight(league, c.stat)) }))
+    .sort((a, b) => b.key - a.key)
+    .map(({ c }) => c)
   const rounds: DailyRouletteRound[] = []
   const usedSeasons = new Set<number>()
   const usedStats = new Map<string, number>()
   for (const c of combos) {
     if (rounds.length >= DAILY_ROUNDS) break
     // five different seasons; a stat at most twice, a niche one at most once
-    if (usedSeasons.has(c.season) || (usedStats.get(c.stat) ?? 0) >= (statWeight(c.stat) < 1 ? 1 : 2)) continue
+    if (usedSeasons.has(c.season) || (usedStats.get(c.stat) ?? 0) >= (statWeight(league, c.stat) < 1 ? 1 : 2)) continue
     const ranking = buildRanking(league, c.stat, basis, 'random', [await src.season(league, c.season)])
     const target = pickTarget(rng, ranking, DAILY_POOL)
     if (target == null) continue

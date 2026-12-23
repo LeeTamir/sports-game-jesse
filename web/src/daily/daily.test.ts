@@ -10,7 +10,7 @@ import { forfeitDeepCut, guessDeepCut, initDeepCut } from '../engine/deepcut'
 import { makeRng } from '../engine/rng'
 import { finishRound, initRoulette, startRound, submitGuess } from '../engine/roulette'
 import { frozenRanking } from './frozen'
-import { generatePuzzle } from './generate'
+import { dailyStatOk, generatePuzzle } from './generate'
 import { scoreDeepCut, scoreRoulette, standingFor } from './score'
 import { addDays, puzzleNumber } from './types'
 
@@ -98,6 +98,16 @@ describe('daily puzzles', () => {
       }
     }
   })
+
+  it('only asks about the curated stats', async () => {
+    const last = (l: League) => meta.leagues[l].seasons.filter((s) => s.complete).at(-1)!.season
+    for (let i = 1; i < 120; i++) {
+      const p = await generatePuzzle(addDays('2026-12-23', i), src)
+      const dc = p.deepcut
+      expect(dailyStatOk(dc.league, dc.stat, dc.from, dc.to, last(dc.league), 'deepcut'), `${p.date} ${dc.stat} ${dc.from}-${dc.to}`).toBe(true)
+      for (const r of p.roulette.rounds) expect(dailyStatOk(p.roulette.league, r.stat, r.season, r.season, last(p.roulette.league), 'roulette'), `${p.date} ${r.stat} ${r.season}`).toBe(true)
+    }
+  }, 60_000)
 
   it('an unfinished roulette has no score', async () => {
     const p = await generatePuzzle('2027-05-01', src)
