@@ -1,6 +1,6 @@
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { boardPath, GAME_TITLE, isLeague, LEAGUE_NAME, nextUnplayed, SET_NAME, SET_PATH } from '../components/DailyBits'
-import { Button, Segmented, TopBar } from '../components/ui'
+import { boardPath, GAME_TITLE, isLeague, LEAGUE_NAME, nextUnplayed, poolTone, SET_NAME, SET_PATH, type PoolTone } from '../components/DailyBits'
+import { Button, Chevron, Segmented, TopBar } from '../components/ui'
 import { GAMES, LEAGUES, POOL_SIZE, type BoardRef, type PoolSet } from '../daily/board'
 import { getRecord } from '../daily/progress'
 import type { DailyGame } from '../daily/types'
@@ -12,6 +12,22 @@ const BLURB: Record<PoolSet, string> = {
   filmroom: 'The hard set: minutes, tackles, field goals, free throws and the old eras. Each puzzle has its own leaderboard.',
 }
 const UNIT: Record<DailyGame, string> = { deepcut: 'pts', roulette: 'off' }
+
+/** One hue, light to strong, for how well a finished puzzle went; unplayed squares stay neutral. Dark mode takes stronger steps so "played" still reads against the empty squares. */
+const FILL: Record<PoolTone, string> = {
+  top10: 'bg-accent',
+  half: 'bg-[color-mix(in_srgb,var(--accent)_45%,var(--surface))] dark:bg-[color-mix(in_srgb,var(--accent)_62%,var(--surface))]',
+  played: 'bg-[color-mix(in_srgb,var(--accent)_16%,var(--surface))] dark:bg-[color-mix(in_srgb,var(--accent)_32%,var(--surface))]',
+  started: 'bg-control ring-2 ring-accent ring-inset',
+  none: 'bg-control',
+}
+const TEXT: Record<PoolTone, string> = { top10: 'text-white', half: 'text-ink', played: 'text-ink', started: 'text-ink', none: 'text-dim hover:text-ink' }
+const LEGEND: [PoolTone, string][] = [
+  ['top10', 'Top 10%'],
+  ['half', 'Top half'],
+  ['played', 'Played'],
+  ['started', 'In progress'],
+]
 
 /** /practice and /film-room: pick a sport and a game, then play the next puzzle or any one from the grid. */
 export default function PoolHub({ set }: { set: PoolSet }) {
@@ -46,53 +62,63 @@ export default function PoolHub({ set }: { set: PoolSet }) {
         <Segmented label="Game" value={game} onChange={(g) => pick({ game: g })} options={GAMES.map((g) => ({ value: g, label: GAME_TITLE[g] }))} />
       </div>
 
-      <div className="card mt-4 flex items-center justify-between gap-3 p-4">
-        <div className="min-w-0">
-          <p className="text-[17px] font-semibold">
-            {LEAGUE_NAME[league]} {GAME_TITLE[game]}
-          </p>
-          <p className="tabnum mt-0.5 text-[13px] text-dim">
-            {played} of {size} played
-          </p>
+      <div className="card mt-4 p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[17px] font-semibold">
+              {LEAGUE_NAME[league]} {GAME_TITLE[game]}
+            </p>
+            <p className="tabnum mt-0.5 text-[13px] text-dim">
+              {played} of {size} played
+            </p>
+          </div>
+          {next != null ? (
+            <Button onClick={() => navigate(boardPath(refs[next - 1]))} className="shrink-0">
+              {nextStarted ? 'Continue' : 'Play'} #{next}
+            </Button>
+          ) : (
+            <span className="text-[15px] font-medium text-good">All done</span>
+          )}
         </div>
-        {next != null ? (
-          <Button onClick={() => navigate(boardPath(refs[next - 1]))} className="shrink-0">
-            {nextStarted ? 'Continue' : 'Play'} #{next}
-          </Button>
-        ) : (
-          <span className="text-[15px] font-medium text-good">All done</span>
-        )}
+        <div className="mt-3 h-1 overflow-hidden rounded-full bg-control" aria-hidden>
+          <div className="h-full rounded-full bg-accent" style={{ width: `${(played / size) * 100}%` }} />
+        </div>
       </div>
 
-      <ol aria-label={`${SET_NAME[set]} puzzles`} className="mt-4 grid grid-cols-6 gap-1.5 sm:grid-cols-8">
+      <ol aria-label={`${SET_NAME[set]} puzzles`} className="mt-4 grid grid-cols-10 gap-1">
         {refs.map((r, i) => {
           const rec = records[i]
           const score = rec.serverScore ?? rec.score
-          const state = rec.done ? `done, ${score} ${UNIT[game]}` : rec.picks.length ? 'in progress' : 'not played'
+          const tone = poolTone(rec, game)
+          const state = rec.done ? `done, ${score} ${UNIT[game]}${tone === 'top10' ? ', top 10%' : tone === 'half' ? ', top half' : ''}` : rec.picks.length ? 'in progress' : 'not played'
           return (
             <li key={r.n}>
               <button
                 onClick={() => navigate(boardPath(r))}
-                aria-label={`Puzzle ${r.n}: ${state}`}
-                className={`flex aspect-square w-full flex-col items-center justify-center rounded-xl text-[15px] leading-none font-semibold transition active:scale-95 ${
-                  rec.done ? 'bg-ink text-inverse' : rec.picks.length ? 'bg-control ring-2 ring-accent ring-inset' : 'bg-control text-dim hover:text-ink'
-                }`}
+                aria-label={`Puzzle ${r.n}: ${state}${r.n === next ? ', up next' : ''}`}
+                className={`tabnum grid aspect-square w-full place-items-center rounded-[7px] text-[12px] font-semibold transition active:scale-90 ${FILL[tone]} ${r.n === next && tone === 'none' ? 'text-ink ring-[1.5px] ring-ink ring-inset' : TEXT[tone]}`}
               >
-                <span className="tabnum">{r.n}</span>
-                {rec.done && score != null && <span className="tabnum mt-1 text-[10px] font-medium opacity-70">{score}</span>}
+                {r.n}
               </button>
             </li>
           )
         })}
       </ol>
-      <p className="mt-3 text-[13px] text-dim">Filled squares are done, with your score ({UNIT[game]}).</p>
+      <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-[12px] text-dim" aria-label="Key">
+        {LEGEND.map(([t, label]) => (
+          <li key={t} className="flex items-center gap-1.5">
+            <span className={`size-2.5 rounded-[3px] ${t === 'started' ? 'ring-[1.5px] ring-accent ring-inset' : FILL[t]}`} />
+            {label}
+          </li>
+        ))}
+      </ul>
 
-      <button onClick={() => navigate(`${SET_PATH[other]}?league=${league}&game=${game}`)} className="card mt-6 flex w-full items-center justify-between p-4 text-left transition hover:border-faint">
-        <span>
-          <span className="block text-[17px] font-semibold">{other === 'filmroom' ? 'Want it harder?' : 'Too hard?'}</span>
-          <span className="mt-0.5 block text-[13px] text-dim">{other === 'filmroom' ? 'Film Room has the obscure stats and old eras.' : 'Practice sticks to the stats people know.'}</span>
+      <button onClick={() => navigate(`${SET_PATH[other]}?league=${league}&game=${game}`)} className="card mt-6 flex w-full items-center gap-3 p-4 text-left transition hover:border-faint">
+        <span className="min-w-0 flex-1">
+          <span className="block text-[17px] font-semibold">{other === 'filmroom' ? 'Want it harder? Try Film Room' : 'Too hard? Try Practice'}</span>
+          <span className="mt-0.5 block text-[13px] text-dim">{other === 'filmroom' ? 'Obscure stats and old eras.' : 'The stats people know.'}</span>
         </span>
-        <span className="shrink-0 text-[15px] font-medium">{SET_NAME[other]} →</span>
+        <Chevron className="shrink-0 text-faint" />
       </button>
     </div>
   )

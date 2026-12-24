@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type DependencyList, type ReactNode }
 import { useNavigate } from 'react-router-dom'
 import { GAMES, LEAGUES, POOL_SIZE, type BoardRef, type PoolSet } from '../daily/board'
 import { dailyRef, getRecord, saveRecord, streakAny, untilTomorrow, type DailyRecord } from '../daily/progress'
+import { standingFor } from '../daily/score'
 import { localDate, puzzleNumber, type DailyGame } from '../daily/types'
 import type { League } from '../data/types'
 import { PLAYER_COLORS, type GamePlayer } from '../engine/types'
@@ -56,6 +57,27 @@ export function nextUnplayed(set: PoolSet, league: League, game: DailyGame, afte
     if (!getRecord({ kind: 'pool', set, league, game, n }).done) return n
   }
   return null
+}
+
+/**
+ * How a finished practice puzzle went, for shading its square: by your place among its players,
+ * once it has enough of them (20, the same bar as "Top x%") for the place to mean something.
+ */
+export type PoolTone = 'top10' | 'half' | 'played' | 'started' | 'none'
+export function poolTone(r: DailyRecord, game: DailyGame): PoolTone {
+  if (!r.done) return r.picks.length ? 'started' : 'none'
+  const score = r.serverScore ?? r.score
+  if (!r.counts || score == null) return 'played'
+  const st = standingFor(game, score, r.counts)
+  if (st.n < 20) return 'played'
+  return st.top <= 10 ? 'top10' : st.top <= 50 ? 'half' : 'played'
+}
+
+/** How many puzzles of a set are finished, across both sports and games. */
+export function poolPlayed(set: PoolSet): number {
+  let n = 0
+  for (const league of LEAGUES) for (const game of GAMES) for (let i = 1; i <= POOL_SIZE[set]; i++) if (getRecord({ kind: 'pool', set, league, game, n: i }).done) n++
+  return n
 }
 
 export type Async<T> = { status: 'loading' } | { status: 'error'; error: unknown } | { status: 'ready'; data: T }

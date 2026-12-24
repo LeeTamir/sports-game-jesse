@@ -2,7 +2,9 @@ import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Chevron, OptionList, Sheet } from '../components/ui'
 import { TodayPanel } from '../components/TodayPanel'
+import { POOL_SIZE, type PoolSet } from '../daily/board'
 import { dailiesDone } from '../daily/progress'
+import { poolPlayed } from '../components/DailyBits'
 import { localDate } from '../daily/types'
 import { useMeta } from '../data/useLeague'
 import { store, type HistoryItem } from '../lib/storage'
@@ -50,9 +52,41 @@ const GAMES: { to: string; title: string; blurb: string; art: ReactNode }[] = [
   },
 ]
 
-const PRACTICE = [
-  { to: '/practice', title: 'Practice', blurb: 'Deep Cut and Roulette, as many as you like.', tag: null },
-  { to: '/film-room', title: 'Film Room', blurb: 'Obscure stats and old eras. For the obsessed.', tag: 'Hard' },
+const PRACTICE: { set: PoolSet; to: string; title: string; blurb: string; tag?: string; art: ReactNode }[] = [
+  {
+    set: 'practice',
+    to: '/practice',
+    title: 'Practice',
+    blurb: 'Deep Cut and Roulette, no limit.',
+    // a corner of the puzzle grid
+    art: (
+      <span className="grid grid-cols-3 gap-[3px]">
+        {['bg-accent', 'bg-[color-mix(in_srgb,var(--accent)_45%,var(--surface))]', 'bg-faint', 'bg-[color-mix(in_srgb,var(--accent)_45%,var(--surface))]', 'bg-faint', 'bg-faint', 'bg-faint', 'bg-faint', 'bg-faint'].map((c, i) => (
+          <span key={i} className={`size-[7px] rounded-[2px] ${c}`} />
+        ))}
+      </span>
+    ),
+  },
+  {
+    set: 'filmroom',
+    to: '/film-room',
+    title: 'Film Room',
+    blurb: 'Obscure stats and old eras.',
+    tag: 'Hard',
+    // a strip of film
+    art: (
+      <svg aria-hidden width="30" height="24" viewBox="0 0 30 24" fill="none">
+        <rect x="1" y="1" width="28" height="22" rx="3" fill="var(--ink)" />
+        {[4, 10, 16, 22].map((x) => (
+          <g key={x} fill="var(--surface)">
+            <rect x={x} y="3" width="3.5" height="2.5" rx="0.6" />
+            <rect x={x} y="18.5" width="3.5" height="2.5" rx="0.6" />
+          </g>
+        ))}
+        <path d="M12.5 8.5v7l6-3.5z" fill="var(--accent)" />
+      </svg>
+    ),
+  },
 ]
 
 const GAME_NAME = { deepcut: 'Deep Cut', roulette: 'Rank Roulette', bidfive: 'Blind Bid Five' }
@@ -94,15 +128,23 @@ export default function Home() {
 
       <h2 className="label mb-2">Practice · solo, with leaderboards</h2>
       <nav aria-label="Practice" className="mb-7 grid grid-cols-2 gap-2.5">
-        {PRACTICE.map((p) => (
-          <Link key={p.to} to={p.to} className="card flex flex-col p-3.5 transition hover:border-faint active:scale-[0.99]">
-            <span className="flex items-center justify-between">
-              <span className="text-lg font-semibold tracking-[-0.01em]">{p.title}</span>
-              {p.tag && <span className="rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-inverse">{p.tag}</span>}
-            </span>
-            <span className="mt-0.5 text-sm leading-snug text-dim">{p.blurb}</span>
-          </Link>
-        ))}
+        {PRACTICE.map((p) => {
+          const total = POOL_SIZE[p.set] * 4
+          const played = poolPlayed(p.set)
+          return (
+            <Link key={p.to} to={p.to} className="card flex flex-col p-3.5 transition hover:border-faint active:scale-[0.99]">
+              <span aria-hidden className="mb-3 grid size-11 place-items-center rounded-xl bg-fill">
+                {p.art}
+              </span>
+              <span className="text-[17px] font-semibold tracking-[-0.01em]">{p.title}</span>
+              <span className="mt-0.5 text-sm leading-snug text-balance text-dim">{p.blurb}</span>
+              <span className="tabnum mt-auto pt-2 text-[12px] text-dim">
+                {p.tag && <span className="font-semibold text-ink">{p.tag} · </span>}
+                {played ? `${played} of ${total} played` : `${total} puzzles`}
+              </span>
+            </Link>
+          )
+        })}
       </nav>
 
       <h2 className="label mb-2">Pass and play · 1–6 players</h2>
