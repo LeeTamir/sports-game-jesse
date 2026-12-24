@@ -1,5 +1,5 @@
 /**
- * Box Score scores API.
+ * Sprivia scores API.
  *
  *   POST /v1/score  { board, device, picks }  -> { score, counts }
  *   GET  /v1/dist?board=                      -> { counts }

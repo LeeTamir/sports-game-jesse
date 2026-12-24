@@ -1,4 +1,4 @@
-# Box Score Games
+# Sprivia Games
 
 Pass-and-play sports trivia for 1–6 people on one screen. Three games:
 
@@ -6,7 +6,7 @@ Pass-and-play sports trivia for 1–6 people on one screen. Three games:
 - **Rank Roulette**: a random stat, season and rank. Everyone secretly names the player at that rank, and the lowest total distance wins.
 - **Blind Bid Five**: an auction draft of mystery players shown only by a hint, building a starting five on a budget.
 
-NBA data covers 1950-51 to now. NFL data covers 1999 to now. Both are regular season only, and the in-progress seasons refresh daily. "Box Score Games" is a working title; change `SITE_NAME` in `web/src/App.tsx`.
+NBA data covers 1950-51 to now. NFL data covers 1999 to now. Both are regular season only, and the in-progress seasons refresh daily. Live at https://spriviagames.com (Sprivia: sports trivia).
 
 ## Layout
 
@@ -52,7 +52,7 @@ cd ../pipeline && pip install -r requirements.txt && python build.py   # rebuild
 
 1. Push this repo to GitHub.
 2. In the repo: **Settings > Pages > Source: GitHub Actions**.
-3. `.github/workflows/deploy.yml` builds `web/` and publishes it on every push to `main`. The site is served at `https://<user>.github.io/<repo>/`; the build sets the base path from the repo name. For a custom domain or a `<user>.github.io` repo, change `BASE_PATH` to `/` in that workflow.
+3. `.github/workflows/deploy.yml` builds `web/` and publishes it on every push to `main`, at the custom domain spriviagames.com (repo Settings > Pages > Custom domain; DNS at Cloudflare: four A records to GitHub's Pages addresses and a `www` CNAME to `<user>.github.io`, all "DNS only"). The build's `BASE_PATH` is `/`; without a custom domain set it to `/<repo>/`. The scores Worker fetches puzzles from the domain (`DATA_BASE` in `worker.yml`) and accepts its origin (`ALLOWED_ORIGINS` in `worker/wrangler.toml`).
 4. `.github/workflows/refresh-data.yml` runs every morning, commits new stats, and then calls the deploy workflow (commits made by a workflow don't trigger other workflows on their own). It needs **Settings > Actions > General > Workflow permissions: Read and write**.
 
 5. **Daily leaderboard (Cloudflare).** Add repo secrets `CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" template plus Account > D1 > Edit) and `CLOUDFLARE_ACCOUNT_ID`, and open Workers & Pages once so the account has a workers.dev subdomain. `.github/workflows/worker.yml` creates the D1 database on its first run, applies `worker/schema.sql` and deploys the Worker; the Pages build looks up its address. Without the secrets, the dailies still play, just without "Top x%".

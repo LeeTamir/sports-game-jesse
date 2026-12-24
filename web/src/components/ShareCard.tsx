@@ -39,7 +39,7 @@ export function ShareCard({ model }: { model: ResultModel }) {
   const shareImage = async () => {
     try {
       const blob = await renderResultImage(model, url)
-      const file = new File([blob], 'box-score-result.png', { type: 'image/png' })
+      const file = new File([blob], 'sprivia-result.png', { type: 'image/png' })
       const nav = navigator as Navigator & { canShare?: (d: { files: File[] }) => boolean }
       if (nav.canShare?.({ files: [file] }) && matchMedia('(pointer: coarse)').matches) {
         await navigator.share({ files: [file], text: `${model.game}: ${model.headline}` })

@@ -52,10 +52,11 @@ jobs:
           echo "Daily API: ${url:-none}"
           echo "url=$url" >> "$GITHUB_OUTPUT"
       - name: Build
-        # Project sites live at /<repo>/. For a custom domain or a <user>.github.io repo, set BASE_PATH to /.
+        # Served at the root of the custom domain (spriviagames.com). Without one, a project site lives at
+        # /<repo>/: set BASE_PATH to /${{ github.event.repository.name }}/ then.
         run: npx tsc -b && npx vite build
         env:
-          BASE_PATH: /${{ github.event.repository.name }}/
+          BASE_PATH: /
           VITE_DAILY_API: ${{ steps.api.outputs.url }}
       - name: SPA fallback so deep links like /deep-cut load the app
         run: cp dist/index.html dist/404.html

@@ -106,7 +106,7 @@ export default function Home() {
       <div className="flex h-11 items-center justify-between">
         <span className="flex items-center gap-2 text-[17px] font-semibold tracking-tight">
           <span className="size-2.5 rounded-full bg-accent" />
-          Box Score
+          Sprivia
         </span>
         <button aria-label="Settings" onClick={() => setSettings(true)} className="-mr-2.5 grid size-11 place-items-center text-dim hover:text-ink">
           <svg aria-hidden viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={1.8}>

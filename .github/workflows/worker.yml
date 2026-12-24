@@ -49,7 +49,7 @@ jobs:
       - name: Apply the schema
         run: npx wrangler d1 execute box-score-daily --remote --file=schema.sql --yes
       - name: Deploy
-        run: npx wrangler deploy --var "DATA_BASE:https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data"
+        run: npx wrangler deploy --var "DATA_BASE:https://spriviagames.com/data"
       - name: Smoke test
         run: |
           sub="$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain')"

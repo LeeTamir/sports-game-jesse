@@ -197,7 +197,7 @@ function WeekStrip({ date, league }: { date: string; league: League }) {
 function ShareAll({ date, number }: { date: string; number: number }) {
   const [status, setStatus] = useState<string | null>(null)
   const share = async () => {
-    const lines = [`Box Score Daily #${number}`]
+    const lines = [`Sprivia Daily #${number}`]
     for (const l of LEAGUES)
       for (const g of GAMES) {
         const r = getRecord(dailyRef(date, l, g))

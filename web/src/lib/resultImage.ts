@@ -142,7 +142,7 @@ export async function renderResultImage(m: ResultModel, url: string): Promise<Bl
   ctx.fill()
   ctx.fillStyle = C.ink
   ctx.font = `600 30px ${FONT}`
-  ctx.fillText('Box Score', P + 30, y + 55)
+  ctx.fillText('Sprivia', P + 30, y + 55)
   if (url) {
     ctx.fillStyle = C.dim
     ctx.font = `400 26px ${FONT}`
