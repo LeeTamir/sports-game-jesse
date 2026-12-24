@@ -1,5 +1,5 @@
 import type { ScoreCounts } from './score'
-import type { DailyGame } from './types'
+import { boardId, type BoardRef } from './board'
 
 /** The scores API (worker/). Set at build time; without it the dailies still play, just without the leaderboard. */
 const API = ((import.meta.env.VITE_DAILY_API as string | undefined) ?? '').replace(/\/$/, '')
@@ -14,11 +14,11 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return r.json() as Promise<T>
 }
 
-export const submitScore = (game: DailyGame, date: string, device: string, picks: (string | null)[]) =>
+export const submitScore = (board: BoardRef, device: string, picks: (string | null)[]) =>
   call<{ score: number; counts: ScoreCounts }>('/v1/score', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ game, date, device, picks }),
+    body: JSON.stringify({ board: boardId(board), device, picks }),
   })
 
-export const fetchCounts = (game: DailyGame, date: string) => call<{ counts: ScoreCounts }>(`/v1/dist?game=${game}&date=${date}`)
+export const fetchCounts = (board: BoardRef) => call<{ counts: ScoreCounts }>(`/v1/dist?board=${encodeURIComponent(boardId(board))}`)

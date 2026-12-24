@@ -1,7 +1,9 @@
 /**
  * Writes the shared daily puzzles: public/data/daily/YYYY-MM-DD.json from yesterday through a week
  * ahead (UTC), so every timezone's "today" exists. A day that already has a file is left alone: its
- * answer key is frozen once written. Runs in the daily data refresh; by hand: npm run daily.
+ * answer key is frozen once written. (A file from before each sport had its own pair, v1, gets the
+ * two missing games added; its two games stay exactly as they were.)
+ * Runs in the daily data refresh; by hand: npm run daily.
  *   --from YYYY-MM-DD  first date (default: yesterday, UTC)
  *   --days N           how many days (default 9)
  */
@@ -11,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { decodeSeason } from '../src/data/decode'
 import type { League, Meta, Season, SeasonFile } from '../src/data/types'
 import { generatePuzzle } from '../src/daily/generate'
-import { addDays, DAILY_EPOCH, utcDate } from '../src/daily/types'
+import { addDays, DAILY_EPOCH, legacyLeague, utcDate, type DailyPuzzle, type DailyPuzzleV1 } from '../src/daily/types'
 
 const DATA = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'data')
 const arg = (name: string) => {
@@ -39,11 +41,17 @@ let wrote = 0
 for (let i = 0; i < days; i++) {
   const date = addDays(from, i)
   const file = join(DATA, 'daily', `${date}.json`)
-  if (existsSync(file)) continue
-  const p = await generatePuzzle(date, { meta, season })
+  let p: DailyPuzzle
+  if (existsSync(file)) {
+    const old = JSON.parse(readFileSync(file, 'utf8')) as DailyPuzzle | DailyPuzzleV1
+    if (old.v === 2) continue
+    p = await generatePuzzle(date, { meta, season })
+    p[legacyLeague('deepcut', date)].deepcut = old.deepcut
+    p[legacyLeague('roulette', date)].roulette = old.roulette
+  } else p = await generatePuzzle(date, { meta, season })
   writeFileSync(file, JSON.stringify(p))
   wrote++
-  const dc = p.deepcut
-  console.log(`#${p.number} ${date}: Deep Cut ${dc.league} ${dc.stat} ${dc.basis} ${dc.from}-${dc.to} · Roulette ${p.roulette.league} ${p.roulette.rounds.map((r) => `${r.season} ${r.stat} #${r.target}`).join(', ')}`)
+  const line = (l: League) => `${l} Deep Cut ${p[l].deepcut.stat} ${p[l].deepcut.basis} ${p[l].deepcut.from}-${p[l].deepcut.to} · Roulette ${p[l].roulette.rounds.map((r) => `${r.season} ${r.stat}`).join(', ')}`
+  console.log(`#${p.number} ${date}\n  ${line('nba')}\n  ${line('nfl')}`)
 }
 console.log(wrote ? `Wrote ${wrote} daily puzzle(s).` : 'Daily puzzles already up to date.')

@@ -3,11 +3,13 @@ import { STATS, type Basis } from '../data/stats'
 import type { League, Meta, Season, SeasonMeta } from '../data/types'
 import { hashString, makeRng, type Rng } from '../engine/rng'
 import { pickTarget } from '../engine/roulette'
-import { puzzleNumber, type DailyDeepCut, type DailyPuzzle, type DailyRoulette, type DailyRouletteRound } from './types'
+import type { PoolSet } from './board'
+import { puzzleNumber, type DailyDeepCut, type DailyGame, type DailyPuzzle, type DailyRoulette, type DailyRouletteRound, type LeagueDaily, type PoolPuzzle } from './types'
 
 /**
- * Builds the shared puzzle for a date. It is seeded by the date, so the same data always gives the
- * same puzzle; once a day's file is written it is never rebuilt (see web/scripts/daily.ts).
+ * Builds the shared puzzles: each day's (seeded by the date) and the practice pools (seeded by their
+ * place in the set). The same data always gives the same puzzle, and once a file is written it is
+ * never rebuilt (see web/scripts/daily.ts and pool.ts), so its answer key is frozen.
  */
 
 export const DAILY_DEPTH = 50
@@ -82,11 +84,11 @@ export function dailyStatOk(league: League, stat: string, from: number, to: numb
 
 type Span = [from: number, to: number]
 
-/** Mostly single seasons from the last 25 years, sometimes a decade, a 10-year span or all-time. */
-function pickSpan(rng: Rng, league: League, seasons: SeasonMeta[]): Span {
+/** Mostly single seasons from the last `recentYears` years, sometimes a decade, a 10-year span or all-time. */
+function pickSpan(rng: Rng, league: League, seasons: SeasonMeta[], recentYears: number): Span {
   const first = seasons[0].season
   const last = seasons[seasons.length - 1].season
-  const recent = seasons.filter((s) => s.season > last - 25).map((s) => s.season)
+  const recent = seasons.filter((s) => s.season > last - recentYears).map((s) => s.season)
   const decades = (league === 'nba' ? [1980, 1990, 2000, 2010] : [2000, 2010])
     .map((d) => (league === 'nba' ? d + 1 : d))
     .filter((f) => f >= first && f + 9 <= last)
@@ -109,39 +111,62 @@ function pickSpan(rng: Rng, league: League, seasons: SeasonMeta[]): Span {
   return [s, s]
 }
 
-async function deepCut(date: string, league: League, src: SeasonSource): Promise<DailyDeepCut> {
-  const rng = makeRng(hashString(`deepcut:${date}`))
+/**
+ * Which puzzles a set draws. Standard is the dailies and Practice. Film Room is the hard set: only
+ * what Standard leaves out, the niche stats (minutes, tackles, field goals) and the old eras.
+ */
+export type Profile = 'standard' | 'filmroom'
+
+const FILM_WEIGHTS: Record<League, Record<string, number>> = {
+  nba: { mp: 2, tov: 2, ft: 2, stl: 1.5, blk: 1.5, fg3: 1.5, pts: 1, trb: 1, ast: 1 },
+  nfl: { solo: 2, def_int: 2, fgm: 2, sacks: 2, int_thrown: 1.5, pass_yds: 1, pass_td: 1, rush_td: 1, rec_td: 1, rush_yds: 1, rec: 1, rec_yds: 1 },
+}
+/** NBA seasons more than this many years back are Film Room material in any stat. */
+const RECENT_NBA = 25
+
+/** Whether a set may ask about this stat over these seasons. */
+export function profileStatOk(profile: Profile, league: League, stat: string, from: number, to: number, last: number, game: 'deepcut' | 'roulette'): boolean {
+  if (profile === 'standard') return dailyStatOk(league, stat, from, to, last, game)
+  if (!FILM_WEIGHTS[league][stat]) return false
+  const old = league === 'nba' && from <= last - RECENT_NBA
+  return old || !dailyStatOk(league, stat, from, to, last, game)
+}
+const weightIn = (profile: Profile, league: League, stat: string) => (profile === 'standard' ? statWeight(league, stat) : (FILM_WEIGHTS[league][stat] ?? 0))
+
+async function deepCut(seed: string, league: League, src: SeasonSource, profile: Profile): Promise<DailyDeepCut> {
+  const rng = makeRng(hashString(seed))
   const seasons = completed(src, league)
   const last = seasons[seasons.length - 1].season
-  for (let attempt = 0; attempt < 60; attempt++) {
-    const [from, to] = pickSpan(rng, league, seasons)
+  for (let attempt = 0; attempt < 300; attempt++) {
+    const [from, to] = pickSpan(rng, league, seasons, profile === 'filmroom' ? seasons.length : RECENT_NBA)
     const span = seasons.filter((s) => s.season >= from && s.season <= to)
     // a stat every season of the span recorded, so nobody's era is half-counted
-    const stats = STATS[league].map((d) => d.key).filter((k) => span.every((s) => s.stats.includes(k)) && dailyStatOk(league, k, from, to, last, 'deepcut'))
+    const stats = STATS[league].map((d) => d.key).filter((k) => span.every((s) => s.stats.includes(k)) && profileStatOk(profile, league, k, from, to, last, 'deepcut'))
     if (!stats.length) continue
-    const stat = weighted(rng, stats.map((k) => [k, statWeight(league, k)]))
+    const stat = weighted(rng, stats.map((k) => [k, weightIn(profile, league, k)]))
     // per game for some single NBA seasons; totals over a span read best ("most rebounds in the 2000s")
     const basis: Basis = league === 'nba' && from === to && rng.next() < 0.5 ? 'pergame' : 'total'
     const loaded = await Promise.all(span.map((s) => src.season(league, s.season)))
     const ranking = buildRanking(league, stat, basis, 'sum', loaded)
     const entries = ranking.entries.filter((e) => e.rank <= DAILY_DEPTH)
-    if (entries.length < DAILY_DEPTH) continue
+    // too short, or so many ties at the bottom (one interception each) that the list is a lottery
+    if (entries.length < DAILY_DEPTH || entries.length > DAILY_DEPTH * 1.3) continue
     return { league, stat, basis, mode: ranking.mode, from, to, depth: DAILY_DEPTH, entries: entries.map(keyFields) }
   }
-  throw new Error(`No Deep Cut puzzle found for ${date}`)
+  throw new Error(`No Deep Cut puzzle found for ${seed}`)
 }
 
-async function roulette(date: string, league: League, src: SeasonSource): Promise<DailyRoulette> {
-  const rng = makeRng(hashString(`roulette:${date}`))
+async function roulette(seed: string, league: League, src: SeasonSource, profile: Profile): Promise<DailyRoulette> {
+  const rng = makeRng(hashString(seed))
   const all = completed(src, league)
   const last = all[all.length - 1].season
-  // recent enough that people know the players: the last 25 NBA seasons, every NFL season (1999 on)
-  const seasons = league === 'nba' ? all.filter((s) => s.season > last - 25) : all
+  // Standard: recent enough that people know the players (the last 25 NBA seasons, every NFL season)
+  const seasons = league === 'nba' && profile === 'standard' ? all.filter((s) => s.season > last - RECENT_NBA) : all
   const basis: Basis = league === 'nba' ? 'pergame' : 'total'
   // a shuffle weighted by stat (the headline stats come up most), keyed u^(1/w) and sorted
   const combos = seasons
-    .flatMap((m) => m.stats.filter((k) => dailyStatOk(league, k, m.season, m.season, last, 'roulette')).map((stat) => ({ season: m.season, stat })))
-    .map((c) => ({ c, key: rng.next() ** (1 / statWeight(league, c.stat)) }))
+    .flatMap((m) => m.stats.filter((k) => profileStatOk(profile, league, k, m.season, m.season, last, 'roulette')).map((stat) => ({ season: m.season, stat })))
+    .map((c) => ({ c, key: rng.next() ** (1 / weightIn(profile, league, c.stat)) }))
     .sort((a, b) => b.key - a.key)
     .map(({ c }) => c)
   const rounds: DailyRouletteRound[] = []
@@ -150,7 +175,7 @@ async function roulette(date: string, league: League, src: SeasonSource): Promis
   for (const c of combos) {
     if (rounds.length >= DAILY_ROUNDS) break
     // five different seasons; a stat at most twice, a niche one at most once
-    if (usedSeasons.has(c.season) || (usedStats.get(c.stat) ?? 0) >= (statWeight(league, c.stat) < 1 ? 1 : 2)) continue
+    if (usedSeasons.has(c.season) || (usedStats.get(c.stat) ?? 0) >= (weightIn(profile, league, c.stat) < 1 ? 1 : 2)) continue
     const ranking = buildRanking(league, c.stat, basis, 'random', [await src.season(league, c.season)])
     const target = pickTarget(rng, ranking, DAILY_POOL)
     if (target == null) continue
@@ -159,14 +184,24 @@ async function roulette(date: string, league: League, src: SeasonSource): Promis
     usedSeasons.add(c.season)
     usedStats.set(c.stat, (usedStats.get(c.stat) ?? 0) + 1)
   }
-  if (rounds.length < DAILY_ROUNDS) throw new Error(`No Roulette puzzle found for ${date}`)
+  if (rounds.length < DAILY_ROUNDS) throw new Error(`No Roulette puzzle found for ${seed}`)
   return { league, basis, pool: DAILY_POOL, from: seasons[0].season, to: last, rounds }
 }
 
+async function leagueDaily(date: string, league: League, src: SeasonSource): Promise<LeagueDaily> {
+  return { deepcut: await deepCut(`deepcut:${league}:${date}`, league, src, 'standard'), roulette: await roulette(`roulette:${league}:${date}`, league, src, 'standard') }
+}
+
+/** A day's file: a Deep Cut and a Roulette for each sport. */
 export async function generatePuzzle(date: string, src: SeasonSource): Promise<DailyPuzzle> {
-  const number = puzzleNumber(date)
-  // the leagues trade places each day: odd puzzles are NBA Deep Cut + NFL Roulette, even ones the reverse
-  const dcLeague: League = number % 2 ? 'nba' : 'nfl'
-  const rlLeague: League = dcLeague === 'nba' ? 'nfl' : 'nba'
-  return { v: 1, date, number, deepcut: await deepCut(date, dcLeague, src), roulette: await roulette(date, rlLeague, src) }
+  return { v: 2, date, number: puzzleNumber(date), nba: await leagueDaily(date, 'nba', src), nfl: await leagueDaily(date, 'nfl', src) }
+}
+
+/** Puzzle n of a practice set. Seeded by its place in the set, so it's the same puzzle every build. */
+export async function generatePoolPuzzle(set: PoolSet, league: League, game: DailyGame, n: number, src: SeasonSource): Promise<PoolPuzzle> {
+  const profile: Profile = set === 'filmroom' ? 'filmroom' : 'standard'
+  const seed = `${set}:${league}:${game}:${n}`
+  return game === 'deepcut'
+    ? { v: 1, set, league, n, game, deepcut: await deepCut(seed, league, src, profile) }
+    : { v: 1, set, league, n, game, roulette: await roulette(seed, league, src, profile) }
 }

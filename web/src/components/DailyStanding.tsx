@@ -1,7 +1,25 @@
 import { motion } from 'motion/react'
 import { useMemo, useState } from 'react'
 import type { ScoreCounts, Standing } from '../daily/score'
+import type { BoardRef } from '../daily/board'
 import type { StandingState } from '../daily/useStanding'
+import { localDate } from '../daily/types'
+
+/** Who you're being compared with: today's players, a past day's (archive, not posted), or a practice puzzle's. */
+export type StandingScope = 'today' | 'day' | 'archive' | 'pool'
+
+export function standingScope(board: BoardRef, live: boolean): StandingScope {
+  if (board.kind === 'pool') return 'pool'
+  if (!live) return 'archive'
+  return board.date === localDate() ? 'today' : 'day'
+}
+
+const WORDS: Record<StandingScope, { label: string; loading: string; sofar: string; first: string; footer: string }> = {
+  today: { label: 'Today’s players', loading: 'Comparing with everyone who played today…', sofar: 'players so far today', first: 'You set the bar today. Check back later to see where you land.', footer: 'Updates as more people finish' },
+  day: { label: 'That day’s players', loading: 'Comparing with everyone who played…', sofar: 'players so far', first: 'You set the bar. Check back later to see where you land.', footer: 'Updates as more people finish' },
+  archive: { label: 'On the day', loading: 'Comparing with everyone who played that day…', sofar: 'players, counting you', first: 'Nobody else played this one on the day.', footer: 'Archive scores don’t change the day’s board' },
+  pool: { label: 'Everyone who’s played it', loading: 'Comparing with everyone who’s played it…', sofar: 'players so far', first: 'You’re the first to finish this one. Check back later to see where you land.', footer: 'Updates as more people finish' },
+}
 
 /** Below this many players a percentile is noise, so the card shows a plain place instead. */
 const MIN_FOR_PERCENTILE = 20
@@ -69,15 +87,16 @@ export function MiniHistogram({ standing, higherIsBetter, className = '' }: { st
  * Where today's score landed among everyone who played: a "Top x%" headline and a histogram of the
  * day's scores with your bar marked. Tap or hover a bar to read it.
  */
-export function DailyStanding({ state, higherIsBetter, unit, onRetry }: { state: StandingState & { refresh: () => void }; higherIsBetter: boolean; unit: string; onRetry?: () => void }) {
+export function DailyStanding({ state, higherIsBetter, unit, onRetry, scope = 'today' }: { state: StandingState & { refresh: () => void }; higherIsBetter: boolean; unit: string; onRetry?: () => void; scope?: StandingScope }) {
+  const words = WORDS[scope]
   if (state.status === 'off') return null
   const standing = state.status === 'ready' ? state.standing : state.standing
   return (
-    <section className="card p-4" aria-label="Today’s standings">
+    <section className="card p-4" aria-label="Standings">
       {standing ? (
-        <StandingBody standing={standing} higherIsBetter={higherIsBetter} unit={unit} />
+        <StandingBody standing={standing} higherIsBetter={higherIsBetter} unit={unit} words={words} />
       ) : state.status === 'loading' ? (
-        <div className="py-6 text-center text-sm text-dim">Comparing with everyone who played today…</div>
+        <div className="py-6 text-center text-sm text-dim">{words.loading}</div>
       ) : null}
       <div className="mt-3 flex items-center justify-between gap-3 text-[13px] text-dim">
         {state.status === 'error' ? (
@@ -90,7 +109,7 @@ export function DailyStanding({ state, higherIsBetter, unit, onRetry }: { state:
         ) : (
           standing && (
             <>
-              <span>{state.status === 'ready' && state.refreshing ? 'Updating…' : 'Updates as more people finish'}</span>
+              <span>{state.status === 'ready' && state.refreshing ? 'Updating…' : words.footer}</span>
               <button className="shrink-0 font-medium text-ink underline underline-offset-2" onClick={state.refresh}>
                 Refresh
               </button>
@@ -102,7 +121,7 @@ export function DailyStanding({ state, higherIsBetter, unit, onRetry }: { state:
   )
 }
 
-function StandingBody({ standing, higherIsBetter, unit }: { standing: Standing; higherIsBetter: boolean; unit: string }) {
+function StandingBody({ standing, higherIsBetter, unit, words }: { standing: Standing; higherIsBetter: boolean; unit: string; words: (typeof WORDS)[StandingScope] }) {
   const { n, place, score, counts } = standing
   const bins = useMemo(() => makeBins(counts, score, higherIsBetter), [counts, score, higherIsBetter])
   const youIndex = bins.findIndex((b) => b.you)
@@ -115,14 +134,14 @@ function StandingBody({ standing, higherIsBetter, unit }: { standing: Standing; 
   const headline = standingLabel(standing)
   const sub =
     n === 1
-      ? 'You set the bar today. Check back later to see where you land.'
+      ? words.first
       : enough
-        ? `#${fmt(place)} of ${fmt(n)} players so far today${place === 1 ? ' · in the lead' : ''}`
+        ? `#${fmt(place)} of ${fmt(n)} ${words.sofar}${place === 1 ? ' · in the lead' : ''}`
         : `Only ${n} players so far, so no percentile yet.`
 
   return (
     <>
-      <p className="label">Today’s players</p>
+      <p className="label">{words.label}</p>
       <motion.p key={headline} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="title mt-1 text-[34px] leading-none">
         {headline}
       </motion.p>
@@ -130,7 +149,7 @@ function StandingBody({ standing, higherIsBetter, unit }: { standing: Standing; 
 
       {n > 1 && (
         <div className="mt-4">
-          <div className="relative flex h-24 items-end gap-[2px] border-b border-line" onMouseLeave={() => setFocus(null)} role="img" aria-label={`Histogram of ${n} scores today; yours is in the highlighted bar`}>
+          <div className="relative flex h-24 items-end gap-[2px] border-b border-line" onMouseLeave={() => setFocus(null)} role="img" aria-label={`Histogram of ${n} scores; yours is in the highlighted bar`}>
             {bins.map((b, i) => {
               const h = b.players ? Math.max(4, (b.players / peak) * 100) : 0
               return (
@@ -180,7 +199,7 @@ function StandingBody({ standing, higherIsBetter, unit }: { standing: Standing; 
             </span>
           </p>
           <table className="sr-only">
-            <caption>Today’s scores</caption>
+            <caption>Scores</caption>
             <thead>
               <tr>
                 <th>Score</th>

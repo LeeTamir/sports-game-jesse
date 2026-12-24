@@ -1,19 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { getRecord, streakAny, untilTomorrow, type DailyRecord } from '../daily/progress'
+import { boardId, GAMES, LEAGUES, type BoardRef, type Part } from '../daily/board'
+import { dailiesDone, dailyRef, getRecord, streakAny, untilTomorrow, type DailyRecord } from '../daily/progress'
 import { standingFor } from '../daily/score'
-import { addDays, HIGHER_IS_BETTER, puzzleNumber, type DailyGame, type DailyPuzzle } from '../daily/types'
+import { addDays, HIGHER_IS_BETTER, puzzleNumber, type DailyDay, type DailyGame } from '../daily/types'
 import { useStanding } from '../daily/useStanding'
 import { loadDaily } from '../data/loader'
+import type { League } from '../data/types'
 import { shareText, siteUrl } from '../lib/share'
-import { DAILY_PATH, dayLabel, useDailyRecord } from './DailyBits'
+import { boardPath, dayLabel, GAME_TITLE, LEAGUE_NAME, useLeagueTab, useRecord } from './DailyBits'
 import { MiniHistogram, standingLabel } from './DailyStanding'
-import { Button } from './ui'
+import { Button, Segmented } from './ui'
 
-const GAMES: { game: DailyGame; title: string; unit: string }[] = [
-  { game: 'deepcut', title: 'Deep Cut', unit: 'pts' },
-  { game: 'roulette', title: 'Roulette', unit: 'off' },
-]
+const UNIT: Record<DailyGame, string> = { deepcut: 'pts', roulette: 'off' }
 
 function useCountdown() {
   const [left, setLeft] = useState(() => untilTomorrow())
@@ -24,15 +23,28 @@ function useCountdown() {
   return left
 }
 
+/** Two small dots: how many of a sport's two dailies are done. */
+function Pips({ n }: { n: number }) {
+  return (
+    <span aria-hidden className="flex gap-[3px]">
+      {[0, 1].map((i) => (
+        <span key={i} className={`size-[5px] rounded-full ${i < n ? 'bg-accent' : 'bg-[color-mix(in_srgb,var(--ink)_18%,transparent)]'}`} />
+      ))}
+    </span>
+  )
+}
+
 /**
- * Today's two shared puzzles at the top of the home screen. Once both are finished it shrinks to a
- * compact summary (the home page then puts pass-and-play first).
+ * Today's puzzles at the top of the home screen: a tab per sport, each with its Deep Cut and
+ * Roulette. Once all four are finished it shrinks to a compact summary (the home page then puts
+ * pass-and-play first).
  */
 export function TodayPanel({ date, compact }: { date: string; compact: boolean }) {
-  const [puzzle, setPuzzle] = useState<DailyPuzzle | null>(null)
+  const [day, setDay] = useState<DailyDay | null>(null)
   const [missing, setMissing] = useState(false)
+  const [league, setLeague] = useLeagueTab()
   useEffect(() => {
-    loadDaily(date).then(setPuzzle, () => setMissing(true))
+    loadDaily(date).then(setDay, () => setMissing(true))
   }, [date])
   const left = useCountdown()
   const number = puzzleNumber(date)
@@ -47,49 +59,80 @@ export function TodayPanel({ date, compact }: { date: string; compact: boolean }
         </h2>
         <span className="tabnum text-[13px] text-dim">New in {left}</span>
       </div>
+      <div className="px-4 pb-3">
+        <Segmented
+          label="Daily sport"
+          value={league}
+          onChange={setLeague}
+          options={LEAGUES.map((l) => ({
+            value: l,
+            label: (
+              <span className="inline-flex items-center gap-2">
+                {LEAGUE_NAME[l]}
+                <Pips n={dailiesDone(date, [l])} />
+              </span>
+            ),
+          }))}
+        />
+      </div>
       <div className="divide-y divide-line-soft border-y border-line-soft">
-        {GAMES.map((g) => (
-          <Row key={g.game} {...g} date={date} puzzle={puzzle} compact={compact} />
-        ))}
+        {GAMES.map((g) => {
+          const board = dailyRef(date, league, g)
+          return <Row key={boardId(board)} board={board} part={day?.games[league][g]} compact={compact} />
+        })}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
-        <WeekStrip date={date} />
-        {compact && <ShareBoth date={date} number={number} />}
+        <WeekStrip date={date} league={league} />
+        {compact ? <ShareAll date={date} number={number} /> : number > 1 && <ArchiveLink />}
       </div>
+      {compact && number > 1 && (
+        <div className="border-t border-line-soft px-4 py-2.5">
+          <ArchiveLink />
+        </div>
+      )}
     </section>
   )
 }
 
-function Row({ game, title, unit, date, puzzle, compact }: { game: DailyGame; title: string; unit: string; date: string; puzzle: DailyPuzzle | null; compact: boolean }) {
+function ArchiveLink() {
   const navigate = useNavigate()
-  const [record, setRecord] = useDailyRecord(game, date)
+  return (
+    <button onClick={() => navigate('/daily/archive')} className="text-[13px] font-medium text-dim underline underline-offset-2 hover:text-ink">
+      Past puzzles
+    </button>
+  )
+}
+
+function Row({ board, part, compact }: { board: Extract<BoardRef, { kind: 'daily' }>; part: Part | undefined; compact: boolean }) {
+  const navigate = useNavigate()
+  const game = board.game
+  const [record, setRecord] = useRecord(board)
   const onRecord = useCallback((r: DailyRecord) => setRecord(() => r), [setRecord])
   // keeps a finished score's standing fresh (and retries an upload that failed earlier)
-  const standing = useStanding(game, date, record, onRecord)
+  const standing = useStanding(board, record, onRecord)
   const st = standing.status === 'ready' ? standing.standing : undefined
   const score = record.serverScore ?? record.score
-  const league = puzzle?.[game].league.toUpperCase()
-  const go = () => navigate(DAILY_PATH[game])
+  const go = () => navigate(boardPath(board))
 
   let progress = ''
-  if (!record.done && record.picks.length && puzzle) {
-    if (game === 'deepcut') {
-      const key = new Set(puzzle.deepcut.entries.map((e) => e.id))
+  if (!record.done && record.picks.length && part) {
+    if ('entries' in part) {
+      const key = new Set(part.entries.map((e) => e.id))
       progress = `${record.picks.filter((id) => id && key.has(id)).length} found`
-    } else progress = `${record.picks.length} of ${puzzle.roulette.rounds.length}`
+    } else progress = `${record.picks.length} of ${part.rounds.length}`
   }
 
   return (
     <button onClick={go} className={`flex w-full items-center gap-3 px-4 text-left transition hover:bg-fill/60 ${compact ? 'min-h-14 py-2' : 'min-h-[68px] py-3'}`}>
       <span className="min-w-0 flex-1">
-        <span className="block text-[17px] font-semibold tracking-[-0.01em]">{title}</span>
+        <span className="block text-[17px] font-semibold tracking-[-0.01em]">{GAME_TITLE[game]}</span>
         <span className="mt-0.5 block text-[13px] text-dim">
-          {league}
+          {LEAGUE_NAME[board.league]}
           {record.done && score != null && (
             <>
-              {league && ' · '}
+              {' · '}
               <span className="tabnum text-ink">
-                {score} {unit}
+                {score} {UNIT[game]}
               </span>
             </>
           )}
@@ -123,17 +166,17 @@ function Row({ game, title, unit, date, puzzle, compact }: { game: DailyGame; ti
   )
 }
 
-/** Monday to Sunday of this week: filled when both dailies were finished, half when one was. */
-function WeekStrip({ date }: { date: string }) {
+/** Monday to Sunday of this week for the sport on show: filled when both its dailies were finished, half when one was. */
+function WeekStrip({ date, league }: { date: string; league: League }) {
   const today = new Date(`${date}T12:00:00`)
   const monday = addDays(date, -((today.getDay() + 6) % 7))
   const run = streakAny(date)
   const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i))
   return (
     <div className="flex items-center gap-3">
-      <ol className="flex gap-1" aria-label="This week">
+      <ol className="flex gap-1" aria-label={`This week, ${LEAGUE_NAME[league]}`}>
         {days.map((d) => {
-          const n = (getRecord('deepcut', d).done ? 1 : 0) + (getRecord('roulette', d).done ? 1 : 0)
+          const n = dailiesDone(d, [league])
           const label = new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: 'narrow' })
           const future = d > date
           return (
@@ -151,18 +194,19 @@ function WeekStrip({ date }: { date: string }) {
   )
 }
 
-function ShareBoth({ date, number }: { date: string; number: number }) {
+function ShareAll({ date, number }: { date: string; number: number }) {
   const [status, setStatus] = useState<string | null>(null)
   const share = async () => {
     const lines = [`Box Score Daily #${number}`]
-    for (const { game, title, unit } of GAMES) {
-      const r = getRecord(game, date)
-      if (!r.done) continue
-      const score = r.serverScore ?? r.score
-      const st = r.counts && score != null ? standingFor(game, score, r.counts) : null
-      const label = st && st.n >= 20 && st.top <= 50 ? ` (Top ${st.top}%)` : ''
-      lines.push(`${title}: ${score} ${unit}${label}`)
-    }
+    for (const l of LEAGUES)
+      for (const g of GAMES) {
+        const r = getRecord(dailyRef(date, l, g))
+        if (!r.done) continue
+        const score = r.serverScore ?? r.score
+        const st = r.counts && score != null ? standingFor(g, score, r.counts) : null
+        const label = st && st.n >= 20 && st.top <= 50 ? ` (Top ${st.top}%)` : ''
+        lines.push(`${LEAGUE_NAME[l]} ${GAME_TITLE[g]}: ${score} ${UNIT[g]}${label}`)
+      }
     lines.push(siteUrl())
     const res = await shareText(lines.join('\n'))
     setStatus(res === 'copied' ? 'Copied' : res === 'shared' ? 'Shared' : 'Couldn’t share')
@@ -170,8 +214,7 @@ function ShareBoth({ date, number }: { date: string; number: number }) {
   }
   return (
     <Button size="sm" variant="secondary" onClick={share} className="shrink-0">
-      {status ?? 'Share both'}
+      {status ?? 'Share all'}
     </Button>
   )
 }
-

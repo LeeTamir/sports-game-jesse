@@ -65,12 +65,13 @@ export default function About() {
         </ul>
       </section>
       <section className="card space-y-2 p-4 text-sm">
-        <h2 className="text-lg font-semibold">Daily puzzles</h2>
+        <h2 className="text-lg font-semibold">Daily puzzles and practice</h2>
         <ul className="list-disc space-y-1 pl-5">
-          <li>Everyone gets the same Deep Cut and Roulette each day. Your puzzle changes at your own midnight.</li>
+          <li>Everyone gets the same Deep Cut and Roulette for each sport each day. Your puzzle changes at your own midnight. Past days stay playable in the archive; a late score is compared with the day’s players but doesn’t change their leaderboard.</li>
+          <li>Practice and Film Room are fixed sets of puzzles with a leaderboard each. Film Room is the hard set: the obscure stats and old eras the dailies leave out.</li>
           <li>Puzzles use completed seasons only, and each day’s answers are fixed when the puzzle is made, so a stat correction can’t change a game in progress.</li>
           <li>When you finish, your picks go to a small scores server that re-scores them and saves only the score, under a random ID this browser made up. There are no accounts and nothing that identifies you. Your network address is stored only as a one-way hash, to stop one network from flooding the leaderboard.</li>
-          <li>“Top x%” is your place among everyone who has finished so far today (ties share a place). With fewer than 20 players it shows your place instead.</li>
+          <li>“Top x%” is your place among everyone who has finished that puzzle so far (ties share a place). With fewer than 20 players it shows your place instead.</li>
         </ul>
       </section>
       <p className="text-center text-xs text-dim">Not affiliated with or endorsed by the NBA, NFL, or any team. Team names and abbreviations are used for identification only.</p>

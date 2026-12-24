@@ -9,6 +9,7 @@ on:
       - worker/**
       - web/src/daily/score.ts
       - web/src/daily/types.ts
+      - web/src/daily/board.ts
       - .github/workflows/worker.yml
   workflow_dispatch:
 
@@ -48,7 +49,7 @@ jobs:
       - name: Apply the schema
         run: npx wrangler d1 execute box-score-daily --remote --file=schema.sql --yes
       - name: Deploy
-        run: npx wrangler deploy --var "PUZZLE_BASE:https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/daily"
+        run: npx wrangler deploy --var "DATA_BASE:https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data"
       - name: Smoke test
         run: |
           sub="$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain')"

@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "../web/src/daily/score.ts", "../web/src/daily/types.ts"]
+  "include": ["src", "../web/src/daily/score.ts", "../web/src/daily/types.ts", "../web/src/daily/board.ts"]
 }

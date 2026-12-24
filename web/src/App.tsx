@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react'
-import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Spinner } from './components/ui'
 import { useTheme } from './lib/theme'
@@ -10,8 +10,10 @@ const DeepCut = lazy(() => import('./pages/DeepCut'))
 const Roulette = lazy(() => import('./pages/Roulette'))
 const BidFive = lazy(() => import('./pages/BidFive'))
 const Credits = lazy(() => import('./pages/Credits'))
-const DailyDeepCut = lazy(() => import('./pages/DailyDeepCut'))
-const DailyRoulette = lazy(() => import('./pages/DailyRoulette'))
+const DailyPage = lazy(() => import('./pages/DailyPage'))
+const Archive = lazy(() => import('./pages/Archive'))
+const PoolHub = lazy(() => import('./pages/PoolHub'))
+const PoolPage = lazy(() => import('./pages/PoolPage'))
 
 function ScrollTop() {
   const { pathname } = useLocation()
@@ -35,8 +37,15 @@ export default function App() {
               <Route path="/deep-cut" element={<DeepCut />} />
               <Route path="/roulette" element={<Roulette />} />
               <Route path="/bid-five" element={<BidFive />} />
-              <Route path="/daily/deep-cut" element={<DailyDeepCut />} />
-              <Route path="/daily/roulette" element={<DailyRoulette />} />
+              {/* the first build had one daily of each game, at these two paths */}
+              <Route path="/daily/deep-cut" element={<Navigate to="/daily/nba/deep-cut" replace />} />
+              <Route path="/daily/roulette" element={<Navigate to="/daily/nba/roulette" replace />} />
+              <Route path="/daily/archive" element={<Archive />} />
+              <Route path="/daily/:league/:game/:date?" element={<DailyPage />} />
+              <Route path="/practice" element={<PoolHub key="practice" set="practice" />} />
+              <Route path="/practice/:league/:game/:n" element={<PoolPage set="practice" />} />
+              <Route path="/film-room" element={<PoolHub key="filmroom" set="filmroom" />} />
+              <Route path="/film-room/:league/:game/:n" element={<PoolPage set="filmroom" />} />
               <Route path="/about" element={<About />} />
               <Route path="/credits" element={<Credits />} />
               <Route path="*" element={<Home />} />

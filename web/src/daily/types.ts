@@ -49,13 +49,53 @@ export interface DailyRoulette {
   rounds: DailyRouletteRound[]
 }
 
+/** Each sport's two puzzles for a day. */
+export interface LeagueDaily {
+  deepcut: DailyDeepCut
+  roulette: DailyRoulette
+}
+
+/** A day's file: a Deep Cut and a Roulette for each sport. */
 export interface DailyPuzzle {
+  v: 2
+  date: string
+  number: number
+  nba: LeagueDaily
+  nfl: LeagueDaily
+}
+
+/** The first files (puzzle #1 to #10) held one Deep Cut and one Roulette, the sports alternating by day. */
+export interface DailyPuzzleV1 {
   v: 1
   date: string
   number: number
   deepcut: DailyDeepCut
   roulette: DailyRoulette
 }
+
+/** A loaded day. A game an older file doesn't have is simply missing. */
+export interface DailyDay {
+  date: string
+  number: number
+  games: Record<League, Partial<LeagueDaily>>
+}
+
+/** The sport a v1 file used for a game: odd puzzles were NBA Deep Cut + NFL Roulette, even ones the reverse. */
+export function legacyLeague(game: DailyGame, date: string): League {
+  const nbaDeepCut = puzzleNumber(date) % 2 === 1
+  return (game === 'deepcut') === nbaDeepCut ? 'nba' : 'nfl'
+}
+
+export function normalizeDaily(raw: DailyPuzzle | DailyPuzzleV1): DailyDay {
+  if (raw.v === 2) return { date: raw.date, number: raw.number, games: { nba: raw.nba, nfl: raw.nfl } }
+  const games: DailyDay['games'] = { nba: {}, nfl: {} }
+  games[legacyLeague('deepcut', raw.date)].deepcut = raw.deepcut
+  games[legacyLeague('roulette', raw.date)].roulette = raw.roulette
+  return { date: raw.date, number: raw.number, games }
+}
+
+/** One puzzle from the practice pools (Practice and Film Room): a single game with its own leaderboard. */
+export type PoolPuzzle = { v: 1; set: string; league: League; n: number } & ({ game: 'deepcut'; deepcut: DailyDeepCut } | { game: 'roulette'; roulette: DailyRoulette })
 
 const DAY = 86_400_000
 const utcMidnight = (date: string) => Date.parse(`${date}T00:00:00Z`)

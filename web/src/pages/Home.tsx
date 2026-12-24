@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Chevron, OptionList, Sheet } from '../components/ui'
 import { TodayPanel } from '../components/TodayPanel'
-import { getRecord } from '../daily/progress'
+import { dailiesDone } from '../daily/progress'
 import { localDate } from '../daily/types'
 import { useMeta } from '../data/useLeague'
 import { store, type HistoryItem } from '../lib/storage'
@@ -50,6 +50,11 @@ const GAMES: { to: string; title: string; blurb: string; art: ReactNode }[] = [
   },
 ]
 
+const PRACTICE = [
+  { to: '/practice', title: 'Practice', blurb: 'Deep Cut and Roulette, as many as you like.', tag: null },
+  { to: '/film-room', title: 'Film Room', blurb: 'Obscure stats and old eras. For the obsessed.', tag: 'Hard' },
+]
+
 const GAME_NAME = { deepcut: 'Deep Cut', roulette: 'Rank Roulette', bidfive: 'Blind Bid Five' }
 
 export default function Home() {
@@ -57,8 +62,8 @@ export default function Home() {
   const [theme, setTheme] = useTheme()
   const [settings, setSettings] = useState(false)
   const [today] = useState(localDate)
-  // once both dailies are done, pass-and-play goes first and the daily shrinks to a summary below it
-  const doneToday = getRecord('deepcut', today).done && getRecord('roulette', today).done
+  // once all four dailies are done, practice and pass-and-play go first and the daily shrinks to a summary below
+  const doneToday = dailiesDone(today) === 4
   const history = store.get<HistoryItem[]>('history', []).slice(0, 4)
   const updated = meta ? [meta.leagues.nba?.asOf, meta.leagues.nfl?.asOf].filter(Boolean).sort().pop() : null
 
@@ -79,13 +84,26 @@ export default function Home() {
       </div>
 
       <h1 className="title mt-7 text-4xl leading-tight">Pick a game</h1>
-      <p className="mt-1.5 mb-6 text-dim">Today’s puzzles, or one phone passed around.</p>
+      <p className="mt-1.5 mb-6 text-dim">Daily puzzles, practice, or one phone passed around.</p>
 
       {!doneToday && (
         <div className="mb-7">
           <TodayPanel date={today} compact={false} />
         </div>
       )}
+
+      <h2 className="label mb-2">Practice · solo, with leaderboards</h2>
+      <nav aria-label="Practice" className="mb-7 grid grid-cols-2 gap-2.5">
+        {PRACTICE.map((p) => (
+          <Link key={p.to} to={p.to} className="card flex flex-col p-3.5 transition hover:border-faint active:scale-[0.99]">
+            <span className="flex items-center justify-between">
+              <span className="text-lg font-semibold tracking-[-0.01em]">{p.title}</span>
+              {p.tag && <span className="rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-inverse">{p.tag}</span>}
+            </span>
+            <span className="mt-0.5 text-sm leading-snug text-dim">{p.blurb}</span>
+          </Link>
+        ))}
+      </nav>
 
       <h2 className="label mb-2">Pass and play · 1–6 players</h2>
       <nav aria-label="Games" className="space-y-2.5">

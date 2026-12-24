@@ -7,8 +7,8 @@ workers_dev = true
 send_metrics = false
 
 [vars]
-# where the site serves the daily puzzle files (the deploy overrides this with the real Pages address)
-PUZZLE_BASE = "http://127.0.0.1:5173/data/daily"
+# the site's data folder, where the puzzle files are (the deploy overrides this with the real Pages address)
+DATA_BASE = "http://127.0.0.1:5173/data"
 ALLOWED_ORIGINS = "https://leetamir.github.io,http://localhost:5173,http://localhost:4173,http://127.0.0.1:5173"
 
 [[d1_databases]]

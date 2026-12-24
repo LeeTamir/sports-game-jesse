@@ -1,5 +1,6 @@
 import { decodeSeason } from './decode'
-import type { DailyPuzzle } from '../daily/types'
+import { puzzlePath, type BoardRef } from '../daily/board'
+import { normalizeDaily, type DailyDay, type DailyPuzzle, type DailyPuzzleV1, type PoolPuzzle } from '../daily/types'
 import type { BidPoolFile, League, Meta, PhotoCredit, PlayerInfo, Season, SeasonFile } from './types'
 
 export { decodeSeason }
@@ -51,5 +52,8 @@ export const loadBidPool = (league: League) => getJSON<BidPoolFile>(`bid/${leagu
 
 export const loadCredits = (league: League) => getJSON<PhotoCredit[]>(`credits/${league}.json`)
 
-/** Today's shared puzzle, written ahead of time by the daily generator (web/scripts/daily.ts). */
-export const loadDaily = (date: string) => getJSON<DailyPuzzle>(`daily/${date}.json`)
+/** A day's shared puzzles, written ahead of time by the daily generator (web/scripts/daily.ts). */
+export const loadDaily = (date: string): Promise<DailyDay> => getJSON<DailyPuzzle | DailyPuzzleV1>(`daily/${date}.json`).then(normalizeDaily)
+
+/** One practice puzzle (web/scripts/pool.ts). */
+export const loadPool = (ref: Extract<BoardRef, { kind: 'pool' }>) => getJSON<PoolPuzzle>(puzzlePath(ref))
