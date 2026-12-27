@@ -39,6 +39,7 @@ const completed = (src: SeasonSource, league: League) => src.meta.leagues[league
  * - since: not before this season (three-pointers were a novelty until the mid-'90s)
  * - spanOnly: Deep Cut only over several seasons; one season's top 50 runs into backups and ties
  *   (the 50th-most passing yards in a season is a few hundred)
+ * And NFL Deep Cut lists never reach back before 2010 (NFL_DEEPCUT_FROM), all-time lists included.
  * A weight under 1 marks a niche stat: Roulette asks about it at most once.
  */
 interface DailyStat {
@@ -73,9 +74,13 @@ export const DAILY_STATS: Record<League, Record<string, DailyStat>> = {
 const statWeight = (league: League, k: string) => DAILY_STATS[league][k]?.weight ?? 0
 
 /** Whether a daily may ask about this stat over these seasons (last: the latest completed season). */
+/** NFL Deep Cut lists start in the 2010s: a 2000s top 50 (2007 rushing touchdowns) runs into names few remember. */
+export const NFL_DEEPCUT_FROM = 2010
+
 export function dailyStatOk(league: League, stat: string, from: number, to: number, last: number, game: 'deepcut' | 'roulette'): boolean {
   const d = DAILY_STATS[league][stat]
   if (!d) return false
+  if (league === 'nfl' && game === 'deepcut' && from < NFL_DEEPCUT_FROM) return false
   if (d.recent != null && from <= last - d.recent) return false
   if (d.since != null && from < d.since) return false
   if (d.spanOnly && game === 'deepcut' && from === to) return false
@@ -133,7 +138,16 @@ export function profileStatOk(profile: Profile, league: League, stat: string, fr
 }
 const weightIn = (profile: Profile, league: League, stat: string) => (profile === 'standard' ? statWeight(league, stat) : (FILM_WEIGHTS[league][stat] ?? 0))
 
-async function deepCut(seed: string, league: League, src: SeasonSource, profile: Profile): Promise<DailyDeepCut> {
+/** Identifies a Deep Cut list, to keep recent days from repeating one. */
+export const deepCutKey = (d: Pick<DailyDeepCut, 'league' | 'stat' | 'basis' | 'from' | 'to'>) => `${d.league}:${d.stat}:${d.basis}:${d.from}-${d.to}`
+
+/** What recent days used, for variety: Deep Cut lists (deepCutKey, never repeated) and stats ("nfl:rush_yds", skipped while another is left). */
+export interface Recent {
+  lists: ReadonlySet<string>
+  stats: ReadonlySet<string>
+}
+
+async function deepCut(seed: string, league: League, src: SeasonSource, profile: Profile, recent?: Recent): Promise<DailyDeepCut> {
   const rng = makeRng(hashString(seed))
   const seasons = completed(src, league)
   const last = seasons[seasons.length - 1].season
@@ -141,11 +155,15 @@ async function deepCut(seed: string, league: League, src: SeasonSource, profile:
     const [from, to] = pickSpan(rng, league, seasons, profile === 'filmroom' ? seasons.length : RECENT_NBA)
     const span = seasons.filter((s) => s.season >= from && s.season <= to)
     // a stat every season of the span recorded, so nobody's era is half-counted
-    const stats = STATS[league].map((d) => d.key).filter((k) => span.every((s) => s.stats.includes(k)) && profileStatOk(profile, league, k, from, to, last, 'deepcut'))
+    let stats = STATS[league].map((d) => d.key).filter((k) => span.every((s) => s.stats.includes(k)) && profileStatOk(profile, league, k, from, to, last, 'deepcut'))
     if (!stats.length) continue
+    // a stat the last couple of days didn't use, if any is left
+    const unused = stats.filter((k) => !recent?.stats.has(`${league}:${k}`))
+    if (unused.length) stats = unused
     const stat = weighted(rng, stats.map((k) => [k, weightIn(profile, league, k)]))
     // per game for some single NBA seasons; totals over a span read best ("most rebounds in the 2000s")
     const basis: Basis = league === 'nba' && from === to && rng.next() < 0.5 ? 'pergame' : 'total'
+    if (recent?.lists.has(deepCutKey({ league, stat, basis, from, to }))) continue
     const loaded = await Promise.all(span.map((s) => src.season(league, s.season)))
     const ranking = buildRanking(league, stat, basis, 'sum', loaded)
     const entries = ranking.entries.filter((e) => e.rank <= DAILY_DEPTH)
@@ -188,13 +206,13 @@ async function roulette(seed: string, league: League, src: SeasonSource, profile
   return { league, basis, pool: DAILY_POOL, from: seasons[0].season, to: last, rounds }
 }
 
-async function leagueDaily(date: string, league: League, src: SeasonSource): Promise<LeagueDaily> {
-  return { deepcut: await deepCut(`deepcut:${league}:${date}`, league, src, 'standard'), roulette: await roulette(`roulette:${league}:${date}`, league, src, 'standard') }
+async function leagueDaily(date: string, league: League, src: SeasonSource, recent?: Recent): Promise<LeagueDaily> {
+  return { deepcut: await deepCut(`deepcut:${league}:${date}`, league, src, 'standard', recent), roulette: await roulette(`roulette:${league}:${date}`, league, src, 'standard') }
 }
 
-/** A day's file: a Deep Cut and a Roulette for each sport. */
-export async function generatePuzzle(date: string, src: SeasonSource): Promise<DailyPuzzle> {
-  return { v: 2, date, number: puzzleNumber(date), nba: await leagueDaily(date, 'nba', src), nfl: await leagueDaily(date, 'nfl', src) }
+/** A day's file: a Deep Cut and a Roulette for each sport. recent: what the days before used, for variety. */
+export async function generatePuzzle(date: string, src: SeasonSource, recent?: Recent): Promise<DailyPuzzle> {
+  return { v: 2, date, number: puzzleNumber(date), nba: await leagueDaily(date, 'nba', src, recent), nfl: await leagueDaily(date, 'nfl', src, recent) }
 }
 
 /** Puzzle n of a practice set. Seeded by its place in the set, so it's the same puzzle every build. */

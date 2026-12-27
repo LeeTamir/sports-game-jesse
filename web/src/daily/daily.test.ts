@@ -123,6 +123,7 @@ describe('daily puzzles', () => {
       for (const l of LEAGUES) {
         const dc = p[l].deepcut
         expect(dailyStatOk(l, dc.stat, dc.from, dc.to, lastDone(l), 'deepcut'), `${p.date} ${dc.stat} ${dc.from}-${dc.to}`).toBe(true)
+        if (l === 'nfl') expect(dc.from, `${p.date} NFL Deep Cut from ${dc.from}`).toBeGreaterThanOrEqual(2010)
         for (const r of p[l].roulette.rounds) expect(dailyStatOk(l, r.stat, r.season, r.season, lastDone(l), 'roulette'), `${p.date} ${r.stat} ${r.season}`).toBe(true)
       }
     }
