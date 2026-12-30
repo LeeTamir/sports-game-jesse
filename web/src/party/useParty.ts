@@ -10,6 +10,8 @@ export interface PartyState {
   you: string | null
   /** why we can't be in the room (full, removed, ended); set once and final */
   fatal: string | null
+  /** the host removed us (we may join again) */
+  kicked: boolean
   /** the last refused move, shown briefly */
   notice: string | null
   /** the room's clock minus this phone's (ms), for turn timers */
@@ -48,7 +50,7 @@ const FATAL = new Set(['This party is full.', 'This party has ended.', 'Bad devi
  * the page becomes visible again.
  */
 export function useParty(code: string, device: string, name: string, enabled: boolean): PartyState & { send: (m: ClientMsg) => void; leave: () => void } {
-  const [state, setState] = useState<PartyState>({ conn: 'connecting', room: null, you: null, fatal: null, notice: null, offset: 0 })
+  const [state, setState] = useState<PartyState>({ conn: 'connecting', room: null, you: null, fatal: null, kicked: false, notice: null, offset: 0 })
   const ws = useRef<WebSocket | null>(null)
   const stopped = useRef(false)
   const tries = useRef(0)
@@ -73,7 +75,7 @@ export function useParty(code: string, device: string, name: string, enabled: bo
       if (msg.type === 'welcome') return setState((s) => ({ ...s, conn: 'open', room: msg.room, you: msg.you, offset: msg.now - Date.now() }))
       if (msg.type === 'kicked') {
         stopped.current = true
-        return setState((s) => ({ ...s, fatal: 'The host removed you from this party.' }))
+        return setState((s) => ({ ...s, fatal: 'The host removed you from this party.', kicked: true }))
       }
       if (msg.type === 'error') {
         if (FATAL.has(msg.message)) stopped.current = true

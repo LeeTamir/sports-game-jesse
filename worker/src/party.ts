@@ -5,7 +5,8 @@
  *
  * Uses WebSocket hibernation, so an idle room costs nothing: state lives in storage and each socket
  * remembers its player through its attachment. A room is deleted after a day without activity. If
- * the host drops for more than 30 seconds, the longest-standing player online takes over.
+ * the host drops for more than 30 seconds, the longest-standing player online takes over. The host can
+ * remove someone from the lobby; they're disconnected, and can join again like anyone with the link.
  */
 import { DurableObject } from 'cloudflare:workers'
 import { PLAYER_COLORS } from '../../web/src/engine/types'
@@ -24,7 +25,6 @@ interface Room {
   active: number
   hostId: string
   members: StoredMember[]
-  kicked: string[]
   phase: 'lobby' | 'playing'
   settings: unknown
   start: GameStart | null
@@ -61,7 +61,7 @@ export class PartyRoom extends DurableObject {
       if (this.room) return new Response('taken', { status: 409 })
       const { code, device } = (await req.json()) as { code: string; device: string }
       const now = Date.now()
-      this.room = { code, created: now, active: now, hostId: device, members: [], kicked: [], phase: 'lobby', settings: null, start: null, startedAt: null, log: [], sealed: {}, opened: [], hostAway: null }
+      this.room = { code, created: now, active: now, hostId: device, members: [], phase: 'lobby', settings: null, start: null, startedAt: null, log: [], sealed: {}, opened: [], hostAway: null }
       await this.save()
       return new Response('created', { status: 201 })
     }
@@ -141,7 +141,6 @@ export class PartyRoom extends DurableObject {
       case 'kick': {
         if (!host || r.phase !== 'lobby' || msg.id === me) return deny('Can’t remove them.')
         r.members = r.members.filter((m) => m.id !== msg.id)
-        r.kicked.push(msg.id)
         for (const s of this.socketsOf(msg.id)) this.send(s, { type: 'kicked' }, true)
         this.broadcastMembers()
         break
@@ -190,7 +189,6 @@ export class PartyRoom extends DurableObject {
   private async hello(ws: WebSocket, msg: Extract<ClientMsg, { type: 'hello' }>) {
     const r = this.room!
     if (typeof msg.device !== 'string' || !DEVICE_RE.test(msg.device)) return this.send(ws, { type: 'error', message: 'Bad device.' }, true)
-    if (r.kicked.includes(msg.device)) return this.send(ws, { type: 'kicked' }, true)
     let m = r.members.find((x) => x.id === msg.device)
     if (!m) {
       if (r.members.length >= PARTY_MAX) return this.send(ws, { type: 'error', message: 'This party is full.' }, true)

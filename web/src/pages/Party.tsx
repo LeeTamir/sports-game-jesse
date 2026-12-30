@@ -1,6 +1,6 @@
 import { motion } from 'motion/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Missing, useAsync } from '../components/DailyBits'
 import { SpinReels } from '../components/Moments'
 import { PlayerSearch } from '../components/PlayerSearch'
@@ -59,6 +59,24 @@ export default function PartyPage() {
 
 const savedName = () => store.get<string>('party.name', '')
 
+/**
+ * Parties this phone has joined, and the name it used in each. Joining a new party always asks for
+ * a name (prefilled with the last one); coming back to one you're in (a reload, a reconnect) doesn't.
+ */
+const joinedName = (code: string): string | null => store.get<Record<string, string>>('party.joined', {})[code] ?? null
+function rememberJoin(code: string, name: string) {
+  const all = store.get<Record<string, string>>('party.joined', {})
+  delete all[code]
+  // newest last; keep the last 20
+  store.set('party.joined', Object.fromEntries([...Object.entries(all), [code, name]].slice(-20)))
+  store.set('party.name', name)
+}
+function forgetJoin(code: string) {
+  const all = store.get<Record<string, string>>('party.joined', {})
+  delete all[code]
+  store.set('party.joined', all)
+}
+
 function NameField({ value, onChange, autoFocus }: { value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
   return (
     <label className="block">
@@ -66,6 +84,7 @@ function NameField({ value, onChange, autoFocus }: { value: string; onChange: (v
       <input
         value={value}
         onChange={(e) => onChange(e.target.value.slice(0, NAME_MAX))}
+        onFocus={(e) => e.target.select()}
         autoFocus={autoFocus}
         autoComplete="nickname"
         placeholder="So your friends know it’s you"
@@ -85,9 +104,9 @@ function CreateParty() {
     setBusy(true)
     setErr(null)
     try {
-      store.set('party.name', name.trim())
       const r = await createParty(deviceId())
-      navigate(`/party/${r.code}`, { state: { created: true } })
+      rememberJoin(r.code, name.trim())
+      navigate(`/party/${r.code}`)
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Couldn’t start a party.')
       setBusy(false)
@@ -126,12 +145,11 @@ function CreateParty() {
 }
 
 function JoinParty({ code }: { code: string }) {
-  const location = useLocation()
-  const created = !!(location.state as { created?: boolean } | null)?.created
   const info = useAsync(() => partyInfo(code), [code])
-  const [name, setName] = useState(savedName)
-  // a saved name goes straight in; otherwise ask first
-  const [joined, setJoined] = useState(() => created || savedName() !== '')
+  const [name, setName] = useState(() => joinedName(code) ?? savedName())
+  // already in this party (a reload or reconnect): straight back in; otherwise pick a name first
+  const [joined, setJoined] = useState(() => joinedName(code) != null)
+  const [attempt, setAttempt] = useState(0)
 
   if (info.status === 'loading') return <Spinner label="Finding the party" />
   if (info.status === 'error') {
@@ -153,7 +171,7 @@ function JoinParty({ code }: { code: string }) {
           className="mt-4 w-full"
           disabled={!name.trim()}
           onClick={() => {
-            store.set('party.name', name.trim())
+            rememberJoin(code, name.trim())
             setJoined(true)
           }}
         >
@@ -161,18 +179,33 @@ function JoinParty({ code }: { code: string }) {
         </Button>
       </div>
     )
-  return <Room code={code} name={name.trim() || savedName()} />
+  return (
+    <Room
+      key={attempt}
+      code={code}
+      name={name.trim() || savedName()}
+      onRejoin={() => {
+        setJoined(false)
+        setAttempt((n) => n + 1)
+      }}
+    />
+  )
 }
 
-function Room({ code, name }: { code: string; name: string }) {
+function Room({ code, name, onRejoin }: { code: string; name: string; onRejoin: () => void }) {
   const [device] = useState(deviceId)
   const party = useParty(code, device, name, true)
   const navigate = useNavigate()
   const leave = () => {
     if (!confirm('Leave this party?')) return
     party.leave()
+    forgetJoin(code)
     navigate('/')
   }
+  // removed: no longer a member, so coming back asks for a name again
+  useEffect(() => {
+    if (party.kicked) forgetJoin(code)
+  }, [party.kicked, code])
 
   if (party.fatal)
     return (
@@ -180,9 +213,16 @@ function Room({ code, name }: { code: string; name: string }) {
         <TopBar back="/" backLabel="Back to games" />
         <div className="mt-10 text-center">
           <h1 className="title text-2xl">{party.fatal}</h1>
-          <Button size="lg" className="mt-6" onClick={() => navigate('/party')}>
-            Start a party
-          </Button>
+          <div className="mt-6 flex justify-center gap-2">
+            {party.kicked && (
+              <Button size="lg" onClick={onRejoin}>
+                Join again
+              </Button>
+            )}
+            <Button size="lg" variant={party.kicked ? 'secondary' : 'primary'} onClick={() => navigate('/party')}>
+              Start a party
+            </Button>
+          </div>
         </div>
       </div>
     )
