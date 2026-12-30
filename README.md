@@ -59,8 +59,8 @@ cd ../pipeline && pip install -r requirements.txt && python build.py   # rebuild
 
 ## Online parties
 
-- `/party` starts a room and gives a link (`/party/K7QM2`); friends open it, type a name and land in the lobby. Each person plays on their own phone. Phase 1 plays Rank Roulette, everyone guessing each round at once.
-- Each room is a Durable Object in the same Worker (`worker/src/party.ts`), reached over a WebSocket. The room knows no game rules: the host's start message carries the rounds with their frozen answer lists, the room keeps an ordered log of moves, and every phone replays it with the same pure code (`web/src/party/roulette.ts`), so all of them show the same game. Guesses are sealed moves: the room holds them until everyone's in (or the host reveals early), so nobody can see another pick first.
+- `/party` starts a room and gives a link (`/party/K7QM2`); friends open it, type a name and land in the lobby. Each person plays on their own phone. The host picks Rank Roulette (everyone guesses each round at once) or Deep Cut (turns, with an optional turn timer).
+- Each room is a Durable Object in the same Worker (`worker/src/party.ts`), reached over a WebSocket. The room knows no game rules: the host's start message carries the rounds with their frozen answer lists, the room keeps an ordered log of moves, and every phone replays it with the same pure code (`web/src/party/roulette.ts`), so all of them show the same game. Roulette guesses are sealed moves: the room holds them until everyone's in (or the host reveals early), so nobody can see another pick first. The room stamps every move with its own clock; a Deep Cut timeout counts only if those stamps show the turn really ran out, so no phone's clock decides, and the host can skip someone who's gone.
 - No accounts: a name and the browser's random device ID. Phones that drop reconnect and catch up from the log. If the host is gone for 30 seconds, the next player takes over. Rooms are deleted after a day without activity.
 - Protocol: `web/src/party/protocol.ts`. Tests: `web/src/party/party.test.ts` (replay); a local multi-browser run plays a full game.
 

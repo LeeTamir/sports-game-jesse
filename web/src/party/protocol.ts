@@ -40,7 +40,8 @@ export interface GameStart {
   players: StartPlayer[]
 }
 
-export type LogEntry = { t: 'act'; by: string; host: boolean; payload: unknown } | { t: 'unseal'; group: string; items: { by: string; payload: unknown }[] }
+/** at: the room's clock (ms) when the move was logged, so every phone agrees on turn timers. */
+export type LogEntry = { t: 'act'; by: string; host: boolean; payload: unknown; at: number } | { t: 'unseal'; group: string; items: { by: string; payload: unknown }[]; at: number }
 
 export interface RoomSnapshot {
   code: string
@@ -49,6 +50,8 @@ export interface RoomSnapshot {
   phase: 'lobby' | 'playing'
   settings: unknown
   start: GameStart | null
+  /** the room's clock when the game started */
+  startedAt: number | null
   log: LogEntry[]
   /** who has a sealed move waiting, per group */
   sealed: Record<string, string[]>
@@ -68,16 +71,16 @@ export type ClientMsg =
   | { type: 'ping' }
 
 export type ServerMsg =
-  | { type: 'welcome'; you: string; room: RoomSnapshot }
+  | { type: 'welcome'; you: string; room: RoomSnapshot; now: number }
   | { type: 'members'; members: Member[]; hostId: string }
   | { type: 'settings'; settings: unknown }
-  | { type: 'started'; start: GameStart }
+  | { type: 'started'; start: GameStart; at: number }
   | { type: 'log'; entry: LogEntry }
   | { type: 'sealed'; group: string; by: string }
   | { type: 'lobby' }
   | { type: 'kicked' }
   | { type: 'error'; message: string }
-  | { type: 'pong' }
+  | { type: 'pong'; now: number }
 
 /** What the join screen shows before connecting. */
 export interface PartyInfo {

@@ -5,31 +5,35 @@ import { Missing, useAsync } from '../components/DailyBits'
 import { SpinReels } from '../components/Moments'
 import { PlayerSearch } from '../components/PlayerSearch'
 import { Scorecard } from '../components/Scorecard'
-import { BASIS_OPTIONS, ChoiceRow, LeagueSwitch, SeasonsRow, seasonsLabel, StatRow, statName, SummaryCard, U } from '../components/SetupBits'
+import { availableStats, BASIS_OPTIONS, ChoiceRow, LeagueSwitch, MODE_OPTIONS, SeasonsRow, seasonsLabel, seasonsPhraseParts, StatRow, statName, SummaryCard, U } from '../components/SetupBits'
 import { ShareCard } from '../components/ShareCard'
-import { BottomBar, Button, Dot, ErrorBox, ListGroup, Spinner, TopBar } from '../components/ui'
+import { BottomBar, Button, Dot, ErrorBox, ListGroup, Segmented, Spinner, TopBar } from '../components/ui'
 import { frozenRanking } from '../daily/frozen'
 import { deviceId } from '../daily/progress'
-import { loadSeason } from '../data/loader'
-import { buildRanking, type Ranking } from '../data/rankings'
-import { statTitle } from '../data/stats'
+import { loadSeason, loadSeasons } from '../data/loader'
+import { buildRanking, seasonRangeLabel, type Ranking } from '../data/rankings'
+import { statTitle, type Basis } from '../data/stats'
 import type { PlayerInfo } from '../data/types'
 import { useLeague, type LeagueData } from '../data/useLeague'
+import { DEPTHS, standings as dcStandings, STRIKES } from '../engine/deepcut'
 import { RANK_POOLS, ROUND_RANGE, roundKey, rouletteStandings } from '../engine/roulette'
-import { rouletteTone, type ResultModel } from '../lib/results'
+import { deepCutTone, rouletteTone, type ResultModel } from '../lib/results'
 import { recordGame, store } from '../lib/storage'
 import { siteUrl } from '../lib/share'
 import { createParty, partyEnabled, partyInfo } from '../party/api'
 import { CODE_RE, NAME_MAX, PARTY_MAX, type Member, type RoomSnapshot } from '../party/protocol'
 import { guessGroup, replayRoulette, type RouletteStart } from '../party/roulette'
 import { buildRouletteStart } from '../party/startRoulette'
+import { buildDeepCutStart } from '../party/startDeepCut'
+import { replayDeepCut, TIMERS, type DeepCutStart, type OnlineDeepCutSetup } from '../party/deepcut'
 import { useParty } from '../party/useParty'
 import { basisOf, combos, playedCosts, Reveal, RoundProgress, type Game, type Setup } from './Roulette'
+import { DeepCutPlay, type Game as DeepCutGame } from './DeepCut'
 
 /**
  * Online parties: /party to start one, /party/:code to join. Each person plays on their own phone;
- * the room (worker/src/party.ts) keeps everyone in step. Phase 1 plays Rank Roulette, with everyone
- * guessing each round at the same time.
+ * the room (worker/src/party.ts) keeps everyone in step. Rank Roulette (everyone guesses each round
+ * at once) and Deep Cut (turns, with an optional timer).
  */
 export default function PartyPage() {
   const { code: raw } = useParams()
@@ -81,7 +85,7 @@ function CreateParty() {
     <div>
       <TopBar back="/" backLabel="Back to games" />
       <h1 className="title mt-1 text-[30px] leading-tight">Online party</h1>
-      <p className="mt-1.5 mb-6 text-dim">Everyone plays on their own phone. Start a party, send the link, and play Rank Roulette together: each round, everyone guesses at once.</p>
+      <p className="mt-1.5 mb-6 text-dim">Everyone plays on their own phone. Start a party and send the link. Play Rank Roulette, where everyone guesses each round at once, or Deep Cut, taking turns against the clock.</p>
       <NameField value={name} onChange={setName} autoFocus={!name} />
       {err && <p className="mt-3 text-sm text-bad">{err}</p>}
       <Button size="lg" className="mt-4 w-full" disabled={busy || !name.trim()} onClick={create}>
@@ -185,6 +189,8 @@ function Room({ code, name }: { code: string; name: string }) {
       )}
       {room.phase === 'playing' && room.start?.kind === 'roulette' ? (
         <OnlineRoulette room={room} you={you} send={party.send} onLeave={leave} />
+      ) : room.phase === 'playing' && room.start?.kind === 'deepcut' ? (
+        <OnlineDeepCut room={room} you={you} send={party.send} onLeave={leave} offset={party.offset} />
       ) : (
         <Lobby room={room} you={you} send={party.send} onLeave={leave} />
       )}
@@ -199,22 +205,49 @@ const hostName = (room: RoomSnapshot) => room.members.find((m) => m.id === room.
 // --- lobby
 
 const DEFAULT_SETUP: Setup = { league: 'nba', from: 0, to: 0, stat: 'random', basis: 'pergame', pool: 25, rounds: 5 }
+const DEFAULT_DC: OnlineDeepCutSetup = { league: 'nba', from: 0, to: 0, stat: 'pts', basis: 'pergame', mode: 'sum', depth: 50, showValues: false, timer: 45 }
+
+type PartyGame = 'roulette' | 'deepcut'
+const GAME_NAME: Record<PartyGame, string> = { roulette: 'Rank Roulette', deepcut: 'Deep Cut' }
+
+/** The host's choices for every game, so switching games keeps each one's settings. */
+interface PartySettings {
+  game: PartyGame
+  roulette: Setup
+  deepcut: OnlineDeepCutSetup
+}
+
+function readSettings(raw: unknown): PartySettings | null {
+  if (!raw || typeof raw !== 'object') return null
+  const o = raw as Partial<PartySettings>
+  if (o.game === 'roulette' || o.game === 'deepcut') return { game: o.game, roulette: o.roulette ?? DEFAULT_SETUP, deepcut: o.deepcut ?? DEFAULT_DC }
+  // the first build sent Roulette's settings on their own
+  return { game: 'roulette', roulette: raw as Setup, deepcut: DEFAULT_DC }
+}
 
 function Lobby({ room, you, send, onLeave }: { room: RoomSnapshot; you: string; send: Send; onLeave: () => void }) {
   const host = room.hostId === you
-  const [mine, setMine] = useState<Setup>(() => (room.settings as Setup | null) ?? store.get<Setup>('party.roulette', DEFAULT_SETUP))
-  const setup = host ? mine : ((room.settings as Setup | null) ?? null)
-  const league = useLeague(setup?.league ?? 'nba')
+  const [mine, setMine] = useState<PartySettings>(() => readSettings(room.settings) ?? store.get<PartySettings>('party.settings', { game: 'roulette', roulette: DEFAULT_SETUP, deepcut: DEFAULT_DC }))
+  const settings = host ? mine : readSettings(room.settings)
+  const game = settings?.game ?? 'roulette'
+  const league = useLeague(settings ? settings[game].league : 'nba')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<unknown>(null)
   const [shared, setShared] = useState<string | null>(null)
 
-  const update = (patch: Partial<Setup>) => {
-    const next = { ...mine, ...patch }
+  const publish = (next: PartySettings) => {
     setMine(next)
-    store.set('party.roulette', next)
+    store.set('party.settings', next)
     send({ type: 'settings', settings: next })
   }
+  // a guest keeps a copy of the host's settings, so they carry on if hosting passes to them
+  useEffect(() => {
+    if (host) return
+    const r = readSettings(room.settings)
+    if (r) setMine(r)
+  }, [host, room.settings])
+  const updateRoulette = (patch: Partial<Setup>) => publish({ ...mine, roulette: { ...mine.roulette, ...patch } })
+  const updateDeepCut = (patch: Partial<OnlineDeepCutSetup>) => publish({ ...mine, deepcut: { ...mine.deepcut, ...patch } })
 
   // the host fills in a season range the league actually has, and tells everyone
   useEffect(() => {
@@ -222,10 +255,18 @@ function Lobby({ room, you, send, onLeave }: { room: RoomSnapshot; you: string; 
     const ss = league.data.meta.seasons
     const lo = ss[0].season
     const hi = ss[ss.length - 1].season
-    if (!mine.from || mine.from < lo || mine.to > hi) update({ from: Math.max(lo, hi - 9), to: hi })
-    else if (!room.settings) send({ type: 'settings', settings: mine })
+    const cur = mine[game]
+    if (cur.from && cur.from >= lo && cur.to <= hi) {
+      if (!room.settings || !readSettings(room.settings)?.deepcut) send({ type: 'settings', settings: mine })
+      return
+    }
+    if (game === 'roulette') updateRoulette({ from: Math.max(lo, hi - 9), to: hi })
+    else {
+      const latest = [...ss].reverse().find((x) => x.complete)?.season ?? hi
+      updateDeepCut({ from: latest, to: latest })
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [host, league.status, mine.league])
+  }, [host, league.status, game, mine[game].league])
 
   const url = `${siteUrl()}/party/${room.code}`
   const invite = async () => {
@@ -248,13 +289,14 @@ function Lobby({ room, you, send, onLeave }: { room: RoomSnapshot; you: string; 
   }
 
   const online = room.members.filter((m) => m.online)
+  const dcStatOk = (data: LeagueData) => mine.deepcut.stat === 'random' || availableStats(data.meta, mine.deepcut.from, mine.deepcut.to).includes(mine.deepcut.stat)
   const start = async (data: LeagueData) => {
-    if (!setup) return
     setBusy(true)
     setErr(null)
     try {
       const players = online.map(({ id, name, color }) => ({ id, name, color }))
-      send({ type: 'start', start: await buildRouletteStart(setup, data, players) })
+      const next = game === 'roulette' ? await buildRouletteStart(mine.roulette, data, players) : await buildDeepCutStart(mine.deepcut, data, players)
+      send({ type: 'start', start: next })
     } catch (e) {
       setErr(e)
     } finally {
@@ -287,22 +329,42 @@ function Lobby({ room, you, send, onLeave }: { room: RoomSnapshot; you: string; 
       </div>
 
       <div className="mt-6">
-        <h2 className="label mb-2 ml-1">Game · Rank Roulette</h2>
-        {!setup || league.status !== 'ready' ? (
-          league.status === 'error' ? <ErrorBox error={league.error} /> : <Spinner />
-        ) : host ? (
-          <RouletteSettings setup={setup} data={league.data} onChange={update} />
-        ) : (
-          <SettingsSummary setup={setup} data={league.data} />
+        <h2 className="label mb-2 ml-1">{host ? 'Game' : `Game · ${GAME_NAME[game]}`}</h2>
+        {host && (
+          <Segmented
+            label="Game"
+            className="mb-4"
+            value={game}
+            onChange={(g) => publish({ ...mine, game: g })}
+            options={(['roulette', 'deepcut'] as const).map((g) => ({ value: g, label: GAME_NAME[g] }))}
+          />
         )}
-        {!host && <p className="mt-2 ml-1 text-[13px] text-dim">{hostName(room)} picks the settings.</p>}
+        {!settings || league.status !== 'ready' ? (
+          league.status === 'error' ? <ErrorBox error={league.error} /> : <Spinner />
+        ) : game === 'roulette' ? (
+          host ? (
+            <RouletteSettings setup={settings.roulette} data={league.data} onChange={updateRoulette} />
+          ) : (
+            <SettingsSummary setup={settings.roulette} data={league.data} />
+          )
+        ) : host ? (
+          <DeepCutSettings setup={settings.deepcut} data={league.data} onChange={updateDeepCut} />
+        ) : (
+          <SummaryCard text={deepCutSummary(settings.deepcut, league.data)} notes={deepCutNotes(settings.deepcut)} />
+        )}
+        {!host && <p className="mt-2 ml-1 text-[13px] text-dim">{hostName(room)} picks the game and settings.</p>}
       </div>
       {err != null && <ErrorBox error={err} />}
 
       <BottomBar>
         {host ? (
-          <Button size="lg" className="w-full justify-between" disabled={busy || league.status !== 'ready' || !setup} onClick={() => league.status === 'ready' && start(league.data)}>
-            <span>{busy ? 'Spinning up…' : 'Start'}</span>
+          <Button
+            size="lg"
+            className="w-full justify-between"
+            disabled={busy || league.status !== 'ready' || !settings || (game === 'deepcut' && league.status === 'ready' && !dcStatOk(league.data))}
+            onClick={() => league.status === 'ready' && start(league.data)}
+          >
+            <span>{busy ? (game === 'deepcut' ? 'Building the list…' : 'Spinning up…') : `Start ${GAME_NAME[game]}`}</span>
             <span className="text-sm font-normal opacity-60">
               {online.length} {online.length === 1 ? 'player' : 'players'}
             </span>
@@ -369,6 +431,64 @@ function RouletteSettings({ setup, data, onChange }: { setup: Setup; data: Leagu
         <StatRow meta={meta} from={setup.from} to={setup.to} value={setup.stat} basis={basisOf(setup)} label="Stats" anyLabel="Any stat" onChange={(stat) => onChange({ stat })} />
         <ChoiceRow label="Rank range" value={setup.pool} onChange={(pool) => onChange({ pool })} options={RANK_POOLS.map((p) => ({ value: p, label: `1–${p}` }))} />
         {setup.league === 'nba' && <ChoiceRow label="Count" value={setup.basis} onChange={(basis) => onChange({ basis })} options={BASIS_OPTIONS} />}
+      </ListGroup>
+    </div>
+  )
+}
+
+function deepCutSummary(setup: OnlineDeepCutSetup, data: LeagueData) {
+  const basis: Basis = setup.league === 'nba' ? setup.basis : 'total'
+  const multi = setup.to > setup.from
+  const statWords = setup.stat === 'random' ? 'a surprise stat' : statName(setup.league, setup.stat, basis).toLowerCase()
+  const [lead, value] = seasonsPhraseParts(data.meta, setup.from, setup.to)
+  const modeWords = multi ? (setup.mode === 'best' ? 'best single season' : setup.mode === 'random' ? 'one random season' : basis === 'pergame' ? 'averaged' : 'added up') : null
+  return (
+    <>
+      Name the <U>top {setup.depth}</U> <U>{data.meta.name}</U> players in <U>{statWords}</U> {lead && `${lead} `}
+      <U>{value}</U>
+      {modeWords && (
+        <>
+          , <U>{modeWords}</U>
+        </>
+      )}
+      . Take turns{setup.timer ? (
+        <>
+          , <U>{setup.timer} seconds</U> each
+        </>
+      ) : null}
+      .
+    </>
+  )
+}
+const deepCutNotes = (setup: OnlineDeepCutSetup) => [`#1 scores 1 point, #${setup.depth} scores ${setup.depth}`, `${STRIKES} strikes and you’re out`, ...(setup.timer ? ['Running out of time is a strike'] : [])]
+
+function DeepCutSettings({ setup, data, onChange }: { setup: OnlineDeepCutSetup; data: LeagueData; onChange: (p: Partial<OnlineDeepCutSetup>) => void }) {
+  const meta = data.meta
+  const basis: Basis = setup.league === 'nba' ? setup.basis : 'total'
+  const multi = setup.to > setup.from
+  const statOk = setup.stat === 'random' || availableStats(meta, setup.from, setup.to).includes(setup.stat)
+  return (
+    <div className="space-y-4">
+      <LeagueSwitch value={setup.league} onChange={(l) => onChange({ league: l, stat: l === 'nba' ? 'pts' : 'rush_yds', from: 0, to: 0 })} />
+      <SummaryCard text={deepCutSummary(setup, data)} notes={deepCutNotes(setup)} />
+      <ListGroup footer={statOk ? undefined : 'That stat wasn’t recorded in these seasons. Pick another stat or other seasons.'}>
+        <StatRow meta={meta} from={setup.from} to={setup.to} value={setup.stat} basis={basis} onChange={(stat) => onChange({ stat })} />
+        <SeasonsRow meta={meta} from={setup.from} to={setup.to} onChange={(from, to) => onChange({ from, to })} />
+        <ChoiceRow label="List length" value={setup.depth} onChange={(depth) => onChange({ depth })} options={DEPTHS.map((d) => ({ value: d, label: `Top ${d}` }))} />
+        <ChoiceRow label="Turn timer" value={setup.timer} onChange={(timer) => onChange({ timer })} options={TIMERS.map((t) => ({ value: t, label: t ? `${t} seconds` : 'Off', ...(t ? {} : { note: 'The host can skip someone who’s gone' }) }))} />
+      </ListGroup>
+      <ListGroup label="Scoring">
+        {setup.league === 'nba' && <ChoiceRow label="Count" value={setup.basis} onChange={(b) => onChange({ basis: b })} options={BASIS_OPTIONS} />}
+        {multi && <ChoiceRow label="Across seasons" title="Ranking across several seasons" value={setup.mode} onChange={(mode) => onChange({ mode })} options={MODE_OPTIONS(setup.league, basis)} />}
+        <ChoiceRow
+          label="Hints"
+          value={setup.showValues ? 'on' : 'off'}
+          onChange={(v) => onChange({ showValues: v === 'on' })}
+          options={[
+            { value: 'off', label: 'Off' },
+            { value: 'on', label: 'Show stat values', note: 'Each empty slot shows the number to aim for' },
+          ]}
+        />
       </ListGroup>
     </div>
   )
@@ -629,6 +749,220 @@ function OnlineResults({
           </div>
         ))}
       </ListGroup>
+      <ShareCard model={model} />
+      {host ? (
+        <div className="grid grid-cols-2 gap-2">
+          <Button size="lg" onClick={() => send({ type: 'lobby' })}>
+            Back to lobby
+          </Button>
+          <Button size="lg" variant="secondary" onClick={onLeave}>
+            Leave party
+          </Button>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <p className="rounded-2xl bg-fill py-4 text-center text-[15px] text-dim">Waiting for {hostName(room)} to set up the next game…</p>
+          <Button size="lg" variant="secondary" className="w-full" onClick={onLeave}>
+            Leave party
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// --- Deep Cut
+
+function OnlineDeepCut({ room, you, send, onLeave, offset }: { room: RoomSnapshot; you: string; send: Send; onLeave: () => void; offset: number }) {
+  const start = room.start as DeepCutStart
+  const setup = start.setup
+  const basis: Basis = setup.league === 'nba' ? setup.basis : 'total'
+  const league = useLeague(setup.league)
+  const [ranking, setRanking] = useState<Ranking | null>(null)
+  const [err, setErr] = useState<unknown>(null)
+
+  // the frozen list, with misses explained from the live data (like a daily)
+  useEffect(() => {
+    let live = true
+    setRanking(null)
+    loadSeasons(setup.league, start.seasons)
+      .then((seasons) => frozenRanking(buildRanking(setup.league, setup.stat, basis, start.mode, seasons), start.entries, start.depth))
+      .then(
+        (r) => live && setRanking(r),
+        (e) => live && setErr(e),
+      )
+    return () => {
+      live = false
+    }
+  }, [start, setup, basis])
+
+  const replay = useMemo(() => (ranking ? replayDeepCut(start, room.log, (id) => ranking.explain(id), room.startedAt ?? 0) : null), [start, room.log, room.startedAt, ranking])
+
+  if (err != null || league.status === 'error') return <ErrorBox error={err ?? (league.status === 'error' ? league.error : null)} />
+  if (!replay || !ranking || league.status !== 'ready') return <Spinner label="Building the list" />
+  const { state, turnStart } = replay
+  const data = league.data
+  const host = room.hostId === you
+  const me = start.players.findIndex((p) => p.id === you)
+  const myTurn = !state.over && me === state.turn
+  const n = state.log.length
+  const current = start.players[state.turn]
+  const how = ranking.seasons.length > 1 ? (ranking.mode === 'best' ? ' · best season' : basis === 'pergame' ? ' · average' : ' · combined') : ''
+  const game: DeepCutGame = {
+    setup,
+    ranking,
+    title: statTitle(setup.league, setup.stat, basis),
+    rangeLabel: seasonRangeLabel(data.meta.seasons, ranking.seasons) + how,
+    state,
+    last: state.log[state.log.length - 1],
+  }
+  const banner = (
+    <TurnBanner
+      key={n}
+      mine={myTurn}
+      name={current.name}
+      color={current.color}
+      offline={!(room.members.find((m) => m.id === current.id)?.online ?? false)}
+      watching={me < 0}
+      deadline={setup.timer ? turnStart + setup.timer * 1000 : null}
+      limit={setup.timer * 1000}
+      offset={offset}
+      onExpire={me >= 0 ? () => send({ type: 'act', payload: { t: 'timeout', n } }) : undefined}
+      onSkip={host && !myTurn ? () => confirm(`Skip ${current.name}’s turn? It counts as a strike.`) && send({ type: 'host-act', payload: { t: 'skip', n } }) : undefined}
+    />
+  )
+  return (
+    <DeepCutPlay
+      game={game}
+      data={data}
+      onChange={() => {}}
+      onAgain={() => {}}
+      onSetup={onLeave}
+      backLabel="Leave party"
+      online={{
+        myTurn,
+        banner,
+        onPick: (p) => send({ type: 'act', payload: { t: 'guess', n, id: p.id } }),
+        onForfeit: () => confirm('End your run? You won’t get any more turns this game.') && send({ type: 'act', payload: { t: 'forfeit', n } }),
+      }}
+      renderResults={(g) => <OnlineDeepCutResults game={g} room={room} you={you} send={send} onLeave={onLeave} />}
+    />
+  )
+}
+
+/** Whose turn it is, with the countdown. Remounts each turn (keyed by move count). */
+function TurnBanner({
+  mine,
+  name,
+  color,
+  offline,
+  watching,
+  deadline,
+  limit,
+  offset,
+  onExpire,
+  onSkip,
+}: {
+  mine: boolean
+  name: string
+  color: string
+  offline: boolean
+  watching: boolean
+  deadline: number | null
+  limit: number
+  offset: number
+  onExpire?: () => void
+  onSkip?: () => void
+}) {
+  const [now, setNow] = useState(() => Date.now())
+  const claimed = useRef(0)
+  useEffect(() => {
+    if (deadline == null) return
+    const t = setInterval(() => setNow(Date.now()), 250)
+    return () => clearInterval(t)
+  }, [deadline])
+  const left = deadline == null ? null : Math.max(0, deadline - (now + offset))
+  // past the deadline (with a little slack for clock drift), any phone in the game claims the timeout;
+  // the room's timestamps decide whether it counts, so claim again in a moment if it didn't
+  useEffect(() => {
+    if (deadline == null || !onExpire || now + offset < deadline + 400) return
+    if (Date.now() - claimed.current < 2500) return
+    claimed.current = Date.now()
+    onExpire()
+  }, [now, deadline, offset, onExpire])
+  const secs = left == null ? null : Math.ceil(left / 1000)
+  const urgent = secs != null && secs <= 10
+  return (
+    <div className={`overflow-hidden rounded-2xl ${mine ? 'bg-ink text-inverse' : 'bg-fill'}`}>
+      <div className="flex min-h-14 items-center gap-3 px-4 py-2.5">
+        <Dot color={color} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[17px] font-semibold">{mine ? 'Your turn' : `${name} is up`}</span>
+          {!mine && (
+            <span className="block text-[13px] text-dim">
+              {offline ? 'Offline right now' : watching ? 'You’re watching this game' : 'Wait for your turn'}
+            </span>
+          )}
+        </span>
+        {secs != null && <span className={`tabnum text-[22px] font-semibold ${urgent ? 'text-bad' : ''}`}>{secs}s</span>}
+        {onSkip && (offline || deadline == null) && (
+          <button onClick={onSkip} className="shrink-0 text-[13px] font-medium underline underline-offset-2">
+            Skip
+          </button>
+        )}
+      </div>
+      {left != null && limit > 0 && (
+        <div className="h-1 bg-[color-mix(in_srgb,currentColor_12%,transparent)]">
+          <div className={`h-full ${urgent ? 'bg-bad' : 'bg-accent'}`} style={{ width: `${(left / limit) * 100}%`, transition: 'width 250ms linear' }} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function OnlineDeepCutResults({ game, room, you, send, onLeave }: { game: DeepCutGame; room: RoomSnapshot; you: string; send: Send; onLeave: () => void }) {
+  const { state } = game
+  const host = room.hostId === you
+  const order = dcStandings(state)
+  const tie = order.length > 1 && order[0].score === order[1].score
+  const headline = order.length === 1 ? `${order[0].score} points` : tie ? 'A tie at the top' : `${order[0].name} wins`
+  const model: ResultModel = {
+    game: `Deep Cut ${state.depth} · online`,
+    context: `${game.title} · ${game.rangeLabel}`,
+    headline,
+    rows: order.map((p) => ({
+      name: p.name,
+      color: p.color,
+      score: `${p.score} pts`,
+      cells: state.log
+        .filter((g) => g.player === p.index && g.result !== 'forfeit')
+        .map((g) => (g.result === 'hit' ? { value: `#${g.rank}`, tone: deepCutTone(g.rank!, state.depth) } : { value: '×', tone: 'miss' as const })),
+    })),
+    legend: [
+      { tone: 'lo', text: 'Top third' },
+      { tone: 'mid', text: 'Middle' },
+      { tone: 'hi', text: 'Deep cut' },
+      { tone: 'miss', text: 'Strike' },
+    ],
+  }
+  return (
+    <div className="mt-4 space-y-4">
+      <h2 className="title text-[28px] leading-tight">{headline}</h2>
+      {order.length > 1 && (
+        <section className="card divide-y divide-line-soft overflow-hidden">
+          {order.map((p, i) => (
+            <div key={p.index} className="flex min-h-[54px] items-center justify-between px-4">
+              <span className="flex items-center gap-2.5 text-base">
+                <span className="tabnum w-4 text-sm text-dim">{i + 1}</span>
+                <Dot color={p.color} />
+                {p.name}
+                {room.start?.players[p.index]?.id === you && <span className="text-dim">(you)</span>}
+              </span>
+              <span className="tabnum text-xl font-semibold">{p.score}</span>
+            </div>
+          ))}
+        </section>
+      )}
       <ShareCard model={model} />
       {host ? (
         <div className="grid grid-cols-2 gap-2">

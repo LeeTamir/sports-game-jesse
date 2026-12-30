@@ -12,6 +12,8 @@ export interface PartyState {
   fatal: string | null
   /** the last refused move, shown briefly */
   notice: string | null
+  /** the room's clock minus this phone's (ms), for turn timers */
+  offset: number
 }
 
 function reduce(room: RoomSnapshot, msg: ServerMsg): RoomSnapshot {
@@ -21,7 +23,7 @@ function reduce(room: RoomSnapshot, msg: ServerMsg): RoomSnapshot {
     case 'settings':
       return { ...room, settings: msg.settings }
     case 'started':
-      return { ...room, phase: 'playing', start: msg.start, log: [], sealed: {} }
+      return { ...room, phase: 'playing', start: msg.start, startedAt: msg.at, log: [], sealed: {} }
     case 'log': {
       const sealed = { ...room.sealed }
       if (msg.entry.t === 'unseal') delete sealed[msg.entry.group]
@@ -32,7 +34,7 @@ function reduce(room: RoomSnapshot, msg: ServerMsg): RoomSnapshot {
       return list.includes(msg.by) ? room : { ...room, sealed: { ...room.sealed, [msg.group]: [...list, msg.by] } }
     }
     case 'lobby':
-      return { ...room, phase: 'lobby', start: null, log: [], sealed: {} }
+      return { ...room, phase: 'lobby', start: null, startedAt: null, log: [], sealed: {} }
     default:
       return room
   }
@@ -46,7 +48,7 @@ const FATAL = new Set(['This party is full.', 'This party has ended.', 'Bad devi
  * the page becomes visible again.
  */
 export function useParty(code: string, device: string, name: string, enabled: boolean): PartyState & { send: (m: ClientMsg) => void; leave: () => void } {
-  const [state, setState] = useState<PartyState>({ conn: 'connecting', room: null, you: null, fatal: null, notice: null })
+  const [state, setState] = useState<PartyState>({ conn: 'connecting', room: null, you: null, fatal: null, notice: null, offset: 0 })
   const ws = useRef<WebSocket | null>(null)
   const stopped = useRef(false)
   const tries = useRef(0)
@@ -68,7 +70,7 @@ export function useParty(code: string, device: string, name: string, enabled: bo
     }
     sock.onmessage = (ev) => {
       const msg = JSON.parse(String(ev.data)) as ServerMsg
-      if (msg.type === 'welcome') return setState((s) => ({ ...s, conn: 'open', room: msg.room, you: msg.you }))
+      if (msg.type === 'welcome') return setState((s) => ({ ...s, conn: 'open', room: msg.room, you: msg.you, offset: msg.now - Date.now() }))
       if (msg.type === 'kicked') {
         stopped.current = true
         return setState((s) => ({ ...s, fatal: 'The host removed you from this party.' }))
@@ -77,7 +79,7 @@ export function useParty(code: string, device: string, name: string, enabled: bo
         if (FATAL.has(msg.message)) stopped.current = true
         return setState((s) => (FATAL.has(msg.message) ? { ...s, fatal: msg.message } : { ...s, notice: msg.message }))
       }
-      if (msg.type === 'pong') return
+      if (msg.type === 'pong') return setState((s) => ({ ...s, offset: msg.now - Date.now() }))
       setState((s) => (s.room ? { ...s, room: reduce(s.room, msg) } : s))
     }
     sock.onclose = () => {

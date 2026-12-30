@@ -4,7 +4,7 @@ import type { GamePlayer } from './types'
 export const DEPTHS = [10, 25, 50, 100, 150, 200] as const
 export const STRIKES = 3
 
-export type DeepCutResult = 'hit' | 'outside' | 'unqualified' | 'nodata' | 'forfeit'
+export type DeepCutResult = 'hit' | 'outside' | 'unqualified' | 'nodata' | 'forfeit' | 'timeout'
 
 export interface DeepCutGuess {
   player: number
@@ -94,6 +94,18 @@ export function forfeitDeepCut(s: DeepCutState): DeepCutState {
     ...s,
     strikes: s.strikes.map((v, i) => (i === p ? STRIKES : v)),
     log: [...s.log, { player: p, id: '', result: 'forfeit' as const, points: 0 }],
+  }
+  return nextTurn(next)
+}
+
+/** Current player ran out of time (online play): a strike, and the turn moves on. */
+export function timeoutDeepCut(s: DeepCutState): DeepCutState {
+  if (s.over) return s
+  const p = s.turn
+  const next = {
+    ...s,
+    strikes: s.strikes.map((v, i) => (i === p ? v + 1 : v)),
+    log: [...s.log, { player: p, id: '', result: 'timeout' as const, points: 0 }],
   }
   return nextTurn(next)
 }

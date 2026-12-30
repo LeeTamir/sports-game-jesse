@@ -160,7 +160,7 @@ export default function Home() {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-lg font-semibold tracking-[-0.01em]">Online party</span>
-          <span className="mt-0.5 block text-sm leading-snug text-dim">Send friends a link and play Rank Roulette together.</span>
+          <span className="mt-0.5 block text-sm leading-snug text-dim">Send friends a link: Rank Roulette or Deep Cut, each on your own phone.</span>
         </span>
         <Chevron className="text-faint" />
       </Link>

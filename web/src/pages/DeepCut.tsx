@@ -169,6 +169,7 @@ export function DeepCutPlay({
   onSetup,
   backLabel = 'Back to setup',
   renderResults,
+  online,
 }: {
   game: Game
   data: LeagueData
@@ -177,6 +178,8 @@ export function DeepCutPlay({
   onSetup: () => void
   backLabel?: string
   renderResults?: (g: Game) => ReactNode
+  /** online play: moves go to the party instead of being applied here, and only on your turn */
+  online?: { myTurn: boolean; banner: ReactNode; onPick: (p: PlayerInfo) => void; onForfeit: () => void }
 }) {
   const { state, ranking, setup } = game
   const league = setup.league
@@ -224,21 +227,26 @@ export function DeepCutPlay({
 
       {!state.over ? (
         <div className="mt-3 space-y-3">
-          <PlayerSearch
-            league={league}
-            index={data.index}
-            dupNames={data.dupNames}
-            onPick={onPick}
-            isTaken={(id) => !!state.guessed[id]}
-            boost={boost}
-            accent={current.color}
-            placeholder={state.players.length > 1 ? `${current.name}, name a player` : 'Name a player'}
-          />
+          {online?.banner}
+          {(!online || online.myTurn) && (
+            <PlayerSearch
+              league={league}
+              index={data.index}
+              dupNames={data.dupNames}
+              onPick={online ? online.onPick : onPick}
+              isTaken={(id) => !!state.guessed[id]}
+              boost={boost}
+              accent={current.color}
+              placeholder={online ? 'Your turn: name a player' : state.players.length > 1 ? `${current.name}, name a player` : 'Name a player'}
+            />
+          )}
           <LastGuess last={game.last} data={data} game={game} short={short} />
           {notice && <p className="text-sm text-dim">{notice}</p>}
-          <button onClick={() => onChange({ ...game, state: forfeitDeepCut(state), last: undefined })} className="text-sm text-dim underline underline-offset-2">
-            End {state.players.length > 1 ? `${current.name}’s` : 'my'} run
-          </button>
+          {(!online || online.myTurn) && (
+            <button onClick={() => (online ? online.onForfeit() : onChange({ ...game, state: forfeitDeepCut(state), last: undefined }))} className="text-sm text-dim underline underline-offset-2">
+              End {state.players.length > 1 && !online ? `${current.name}’s` : 'my'} run
+            </button>
+          )}
         </div>
       ) : (
         (renderResults?.(game) ?? <DeepCutResults game={game} onAgain={onAgain} onSetup={onSetup} />)
@@ -251,7 +259,7 @@ export function DeepCutPlay({
         </span>
       </div>
       <div aria-hidden className="mb-2 h-1 overflow-hidden rounded-full bg-control">
-        <motion.div className="h-full bg-ink" animate={{ width: `${(found / Math.max(1, state.list.length)) * 100}%` }} />
+        <motion.div className="h-full bg-ink" initial={false} animate={{ width: `${(found / Math.max(1, state.list.length)) * 100}%` }} />
       </div>
       <ol className="card divide-y divide-line-soft overflow-hidden">
         {state.list.map((e, i) => (
@@ -311,9 +319,18 @@ function Scoreboard({ state }: { state: DeepCutState }) {
 }
 
 function LastGuess({ last, data, game, short }: { last?: DeepCutGuess; data: LeagueData; game: Game; short: string }) {
-  if (!last || last.result === 'forfeit') return null
-  const name = data.players.get(last.id)?.n ?? 'That player'
+  if (!last) return null
   const pl = game.state.players[last.player]
+  // online: someone else's turn ending shows up here too
+  if (last.result === 'forfeit')
+    return game.state.players.length > 1 ? <p className="text-sm text-dim">{pl.name} ended their run.</p> : null
+  if (last.result === 'timeout')
+    return (
+      <Flash show tone="bad" key={`timeout-${game.state.log.length}`}>
+        <span className="font-semibold">Time’s up.</span> Strike for {pl.name}.
+      </Flash>
+    )
+  const name = data.players.get(last.id)?.n ?? 'That player'
   const fmt = (v: number | null | undefined) => (v == null ? '' : formatValue(v, game.setup.league, game.ranking.basis))
   const verdict = game.ranking.explain(last.id)
   if (last.result === 'hit') {

@@ -28,6 +28,7 @@ interface Room {
   phase: 'lobby' | 'playing'
   settings: unknown
   start: GameStart | null
+  startedAt: number | null
   log: LogEntry[]
   sealed: Record<string, { by: string; payload: unknown }[]>
   /** groups already opened: no more sealed moves for them */
@@ -60,7 +61,7 @@ export class PartyRoom extends DurableObject {
       if (this.room) return new Response('taken', { status: 409 })
       const { code, device } = (await req.json()) as { code: string; device: string }
       const now = Date.now()
-      this.room = { code, created: now, active: now, hostId: device, members: [], kicked: [], phase: 'lobby', settings: null, start: null, log: [], sealed: {}, opened: [], hostAway: null }
+      this.room = { code, created: now, active: now, hostId: device, members: [], kicked: [], phase: 'lobby', settings: null, start: null, startedAt: null, log: [], sealed: {}, opened: [], hostAway: null }
       await this.save()
       return new Response('created', { status: 201 })
     }
@@ -88,7 +89,7 @@ export class PartyRoom extends DurableObject {
     } catch {
       return this.send(ws, { type: 'error', message: 'Bad message.' })
     }
-    if (msg.type === 'ping') return this.send(ws, { type: 'pong' })
+    if (msg.type === 'ping') return this.send(ws, { type: 'pong', now: Date.now() })
     if (msg.type === 'hello') return this.hello(ws, msg)
 
     const me = (ws.deserializeAttachment() as { id: string } | null)?.id
@@ -108,14 +109,15 @@ export class PartyRoom extends DurableObject {
         const start = msg.start
         const ok = start && typeof start.kind === 'string' && Array.isArray(start.players) && start.players.length >= 1 && start.players.length <= PARTY_MAX && start.players.every((p) => r.members.some((m) => m.id === p?.id))
         if (!ok) return deny('That game can’t start.')
-        Object.assign(r, { phase: 'playing', start, log: [], sealed: {}, opened: [] })
-        this.broadcast({ type: 'started', start })
+        const at = Date.now()
+        Object.assign(r, { phase: 'playing', start, startedAt: at, log: [], sealed: {}, opened: [] })
+        this.broadcast({ type: 'started', start, at })
         break
       }
       case 'act':
       case 'host-act':
         if (msg.type === 'host-act' ? !host || r.phase !== 'playing' : !inGame) return deny('Not your move.')
-        if (!this.append({ t: 'act', by: me, host: msg.type === 'host-act', payload: msg.payload })) return deny('This game is too long.')
+        if (!this.append({ t: 'act', by: me, host: msg.type === 'host-act', payload: msg.payload, at: Date.now() })) return deny('This game is too long.')
         break
       case 'seal': {
         const g = msg.group
@@ -133,7 +135,7 @@ export class PartyRoom extends DurableObject {
         break
       case 'lobby':
         if (!host) return deny('Only the host can do that.')
-        Object.assign(r, { phase: 'lobby', start: null, log: [], sealed: {}, opened: [] })
+        Object.assign(r, { phase: 'lobby', start: null, startedAt: null, log: [], sealed: {}, opened: [] })
         this.broadcast({ type: 'lobby' })
         break
       case 'kick': {
@@ -200,7 +202,7 @@ export class PartyRoom extends DurableObject {
     if (m.id === r.hostId) r.hostAway = null
     // a host who never arrived (or left): the first one here takes over
     if (!r.members.some((x) => x.id === r.hostId)) r.hostId = m.id
-    this.send(ws, { type: 'welcome', you: m.id, room: this.snapshot() })
+    this.send(ws, { type: 'welcome', you: m.id, room: this.snapshot(), now: Date.now() })
     this.broadcastMembers({ skip: ws })
     await this.touch()
   }
@@ -213,7 +215,7 @@ export class PartyRoom extends DurableObject {
     const items = [...list].sort((a, b) => order.indexOf(a.by) - order.indexOf(b.by))
     delete r.sealed[group]
     r.opened.push(group)
-    this.append({ t: 'unseal', group, items })
+    this.append({ t: 'unseal', group, items, at: Date.now() })
   }
 
   private append(entry: LogEntry): boolean {
@@ -262,6 +264,7 @@ export class PartyRoom extends DurableObject {
       phase: r.phase,
       settings: r.settings,
       start: r.start,
+      startedAt: r.startedAt ?? null,
       log: r.log,
       sealed: Object.fromEntries(Object.entries(r.sealed).map(([g, l]) => [g, l.map((x) => x.by)])),
     }
