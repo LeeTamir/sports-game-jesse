@@ -40,7 +40,7 @@ export interface Game {
 }
 
 /** Season/stat pairs available for a setup: each can be used once per game. */
-function combos(data: LeagueData, s: Setup): { season: number; stat: string }[] {
+export function combos(data: LeagueData, s: Setup): { season: number; stat: string }[] {
   const keys = new Set(STATS[s.league].map((d) => d.key))
   return data.meta.seasons
     .filter((m) => m.season >= s.from && m.season <= s.to)
@@ -48,7 +48,7 @@ function combos(data: LeagueData, s: Setup): { season: number; stat: string }[] 
 }
 
 const setupKey = (s: Setup) => `roulette.best.${hashString(JSON.stringify([s.league, s.from, s.to, s.stat, s.league === 'nba' ? s.basis : 'total', s.pool, s.rounds]))}`
-const basisOf = (s: Setup): Basis => (s.league === 'nba' ? s.basis : 'total')
+export const basisOf = (s: Setup): Basis => (s.league === 'nba' ? s.basis : 'total')
 
 /** played[round][player] costs from the game history. */
 export const playedCosts = (s: RouletteState) => s.history.map((h) => s.players.map((_, i) => h.guesses[i]?.cost ?? h.round.max))
@@ -150,7 +150,7 @@ export default function RoulettePage() {
   )
 }
 
-function RoundProgress({ state }: { state: RouletteState }) {
+export function RoundProgress({ state }: { state: RouletteState }) {
   const now = state.history.length
   return (
     <span className="flex items-center gap-2">
@@ -310,7 +310,7 @@ export function RoulettePlay({
   )
 }
 
-function Reveal({ game, data, ranking, title, seasonLabel, children }: { game: Game; data: LeagueData; ranking: Ranking; title: string; seasonLabel: string; children: React.ReactNode }) {
+export function Reveal({ game, data, ranking, title, seasonLabel, children }: { game: Game; data: LeagueData; ranking: Ranking; title: string; seasonLabel: string; children: React.ReactNode }) {
   const state = game.state
   const cur = state.current!
   const round = cur.round
@@ -359,6 +359,15 @@ function Reveal({ game, data, ranking, title, seasonLabel, children }: { game: G
                     <span className={`tabnum text-sm font-medium ${g.cost === 0 ? 'text-good' : g.cost >= round.max ? 'text-bad' : 'text-dim'}`}>{g.cost === 0 ? 'Exact' : `+${g.cost}`}</span>
                   </div>
                 </motion.div>
+              ) : k < shown ? (
+                // online: the host opened the round before this player picked
+                <span className="flex w-full items-center justify-between gap-1.5 text-[15px] text-dim">
+                  <span className="flex items-center gap-1.5">
+                    <Dot color={pl.color} />
+                    {pl.name} · no pick
+                  </span>
+                  <span className="tabnum text-sm font-medium text-bad">+{round.max}</span>
+                </span>
               ) : (
                 <span className="flex items-center gap-1.5 text-[15px] text-dim">
                   <Dot color={pl.color} />

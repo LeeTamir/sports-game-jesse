@@ -13,13 +13,23 @@
  * row per distinct score, not a row per player.
  *
  * The first site build sent { game, date } (one daily of each kind a day); those still work.
+ *
+ * Online parties (party.ts), one Durable Object per room code:
+ *   POST /v1/party           { device }  -> { code }   a new room, with this device as host
+ *   GET  /v1/party/:code                 -> PartyInfo  for the join screen
+ *   GET  /v1/party/:code/ws              WebSocket into the room
  */
 import { boardId, dailyOpen, parseBoard, partFor, puzzlePath, type BoardRef } from '../../web/src/daily/board'
 import { scoreDeepCut, scoreRoulette, type ScoreCounts } from '../../web/src/daily/score'
+import { CODE_CHARS, CODE_RE } from '../../web/src/party/protocol'
+import type { PartyRoom } from './party'
+
+export { PartyRoom } from './party'
 import { legacyLeague, type DailyDeepCut, type DailyGame, type DailyPuzzle, type DailyPuzzleV1, type DailyRoulette, type PoolPuzzle } from '../../web/src/daily/types'
 
 interface Env {
   DB: D1Database
+  PARTY: DurableObjectNamespace<PartyRoom>
   /** the site's data/ folder */
   DATA_BASE?: string
   /** older name: the site's data/daily folder */
@@ -131,6 +141,39 @@ async function postScore(req: Request, env: Env): Promise<{ score: number; count
   return { score, counts: await counts(env, board) }
 }
 
+function newCode(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(5))
+  return [...bytes].map((b) => CODE_CHARS[b % CODE_CHARS.length]).join('')
+}
+
+const allowedOrigin = (req: Request, env: Env) => env.ALLOWED_ORIGINS.split(',').map((s) => s.trim()).includes(req.headers.get('Origin') ?? '')
+
+async function party(req: Request, env: Env, url: URL, headers: Record<string, string>): Promise<Response> {
+  if (url.pathname === '/v1/party') {
+    if (req.method !== 'POST') throw new HttpError(405, 'use POST')
+    const body = (await req.json().catch(() => null)) as { device?: unknown } | null
+    if (typeof body?.device !== 'string' || !DEVICE_RE.test(body.device)) throw new HttpError(400, 'bad device')
+    for (let i = 0; i < 6; i++) {
+      const code = newCode()
+      const r = await env.PARTY.get(env.PARTY.idFromName(code)).fetch('https://party/init', { method: 'POST', body: JSON.stringify({ code, device: body.device }) })
+      if (r.status === 201) return json({ code }, 201, headers)
+    }
+    throw new HttpError(503, 'no free room code, try again')
+  }
+  const m = /^\/v1\/party\/([^/]+)(\/ws)?$/.exec(url.pathname)
+  const code = m?.[1]?.toUpperCase()
+  if (!m || !code || !CODE_RE.test(code)) throw new HttpError(404, 'no such party')
+  const stub = env.PARTY.get(env.PARTY.idFromName(code))
+  if (m[2]) {
+    if (req.headers.get('Upgrade') !== 'websocket') throw new HttpError(426, 'expected a WebSocket')
+    if (!allowedOrigin(req, env)) throw new HttpError(403, 'origin not allowed')
+    return stub.fetch(req)
+  }
+  const r = await stub.fetch('https://party/info')
+  if (r.status === 404) throw new HttpError(404, 'no such party')
+  return json(await r.json(), 200, { ...headers, 'Cache-Control': 'no-store' })
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const headers = cors(req, env)
@@ -138,6 +181,7 @@ export default {
     const url = new URL(req.url)
     try {
       if (url.pathname === '/v1/score' && req.method === 'POST') return json(await postScore(req, env), 200, headers)
+      if (url.pathname.startsWith('/v1/party')) return await party(req, env, url, headers)
       if (url.pathname === '/v1/dist' && req.method === 'GET') {
         const q = url.searchParams
         const ref = readBoard(q.get('board'), q.get('game'), q.get('date'))

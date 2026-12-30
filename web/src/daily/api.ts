@@ -2,7 +2,7 @@ import type { ScoreCounts } from './score'
 import { boardId, type BoardRef } from './board'
 
 /** The scores API (worker/). Set at build time; without it the dailies still play, just without the leaderboard. */
-const API = ((import.meta.env.VITE_DAILY_API as string | undefined) ?? '').replace(/\/$/, '')
+export const API = ((import.meta.env.VITE_DAILY_API as string | undefined) ?? '').replace(/\/$/, '')
 export const leaderboardEnabled = API !== ''
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {

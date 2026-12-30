@@ -27,7 +27,7 @@ web/                 Vite + React 19 + TypeScript + Tailwind v4 + Motion
   src/lib/storage.ts the only place that persists anything (swap for an account backend later)
   scripts/daily.ts   writes public/data/daily/YYYY-MM-DD.json a week ahead (npm run daily)
   scripts/pool.ts    writes the Practice and Film Room puzzles, public/data/pool/ (npm run pool)
-worker/              Cloudflare Worker + D1: the scores API behind "Top x%" (dailies and practice)
+worker/              Cloudflare Worker: D1 scores API behind "Top x%", and online party rooms (Durable Objects)
 .github/workflows/   CI, Pages deploy, the Worker deploy, and a daily refresh that commits new JSON
 docs/LICENSING.md    what each data source allows; read before launch
 ```
@@ -56,6 +56,13 @@ cd ../pipeline && pip install -r requirements.txt && python build.py   # rebuild
 4. `.github/workflows/refresh-data.yml` runs every morning, commits new stats, and then calls the deploy workflow (commits made by a workflow don't trigger other workflows on their own). It needs **Settings > Actions > General > Workflow permissions: Read and write**.
 
 5. **Daily leaderboard (Cloudflare).** Add repo secrets `CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" template plus Account > D1 > Edit) and `CLOUDFLARE_ACCOUNT_ID`, and open Workers & Pages once so the account has a workers.dev subdomain. `.github/workflows/worker.yml` creates the D1 database on its first run, applies `worker/schema.sql` and deploys the Worker; the Pages build looks up its address. Without the secrets, the dailies still play, just without "Top x%".
+
+## Online parties
+
+- `/party` starts a room and gives a link (`/party/K7QM2`); friends open it, type a name and land in the lobby. Each person plays on their own phone. Phase 1 plays Rank Roulette, everyone guessing each round at once.
+- Each room is a Durable Object in the same Worker (`worker/src/party.ts`), reached over a WebSocket. The room knows no game rules: the host's start message carries the rounds with their frozen answer lists, the room keeps an ordered log of moves, and every phone replays it with the same pure code (`web/src/party/roulette.ts`), so all of them show the same game. Guesses are sealed moves: the room holds them until everyone's in (or the host reveals early), so nobody can see another pick first.
+- No accounts: a name and the browser's random device ID. Phones that drop reconnect and catch up from the log. If the host is gone for 30 seconds, the next player takes over. Rooms are deleted after a day without activity.
+- Protocol: `web/src/party/protocol.ts`. Tests: `web/src/party/party.test.ts` (replay); a local multi-browser run plays a full game.
 
 ## Daily puzzles, Practice and Film Room
 

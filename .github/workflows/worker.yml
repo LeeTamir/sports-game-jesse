@@ -10,6 +10,8 @@ on:
       - web/src/daily/score.ts
       - web/src/daily/types.ts
       - web/src/daily/board.ts
+      - web/src/party/protocol.ts
+      - web/src/engine/types.ts
       - .github/workflows/worker.yml
   workflow_dispatch:
 

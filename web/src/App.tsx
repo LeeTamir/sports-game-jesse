@@ -14,6 +14,7 @@ const DailyPage = lazy(() => import('./pages/DailyPage'))
 const Archive = lazy(() => import('./pages/Archive'))
 const PoolHub = lazy(() => import('./pages/PoolHub'))
 const PoolPage = lazy(() => import('./pages/PoolPage'))
+const Party = lazy(() => import('./pages/Party'))
 
 function ScrollTop() {
   const { pathname } = useLocation()
@@ -46,6 +47,8 @@ export default function App() {
               <Route path="/practice/:league/:game/:n" element={<PoolPage set="practice" />} />
               <Route path="/film-room" element={<PoolHub key="filmroom" set="filmroom" />} />
               <Route path="/film-room/:league/:game/:n" element={<PoolPage set="filmroom" />} />
+              <Route path="/party" element={<Party />} />
+              <Route path="/party/:code" element={<Party />} />
               <Route path="/about" element={<About />} />
               <Route path="/credits" element={<Credits />} />
               <Route path="*" element={<Home />} />

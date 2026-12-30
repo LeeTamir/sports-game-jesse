@@ -118,7 +118,7 @@ export default function Home() {
       </div>
 
       <h1 className="title mt-7 text-4xl leading-tight">Pick a game</h1>
-      <p className="mt-1.5 mb-6 text-dim">Daily puzzles, practice, or one phone passed around.</p>
+      <p className="mt-1.5 mb-6 text-dim">Daily puzzles, practice, or games with friends.</p>
 
       {!doneToday && (
         <div className="mb-7">
@@ -146,6 +146,24 @@ export default function Home() {
           )
         })}
       </nav>
+
+      <h2 className="label mb-2">Online party · each on your own phone</h2>
+      <Link to="/party" className="card mb-7 flex items-center gap-3.5 p-3.5 transition hover:border-faint active:scale-[0.99]">
+        <span aria-hidden className="grid size-14 shrink-0 place-items-center rounded-xl bg-fill">
+          <svg width="40" height="32" viewBox="0 0 40 32" fill="none">
+            <rect x="3" y="4" width="14" height="24" rx="3" stroke="var(--ink)" strokeWidth="1.5" />
+            <rect x="23" y="4" width="14" height="24" rx="3" stroke="var(--ink)" strokeWidth="1.5" />
+            <circle cx="10" cy="16" r="3" fill="var(--accent)" />
+            <circle cx="30" cy="16" r="3" fill="var(--accent)" />
+            <path d="M14 16h12" stroke="var(--accent)" strokeWidth="1.5" strokeDasharray="2 2" />
+          </svg>
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-lg font-semibold tracking-[-0.01em]">Online party</span>
+          <span className="mt-0.5 block text-sm leading-snug text-dim">Send friends a link and play Rank Roulette together.</span>
+        </span>
+        <Chevron className="text-faint" />
+      </Link>
 
       <h2 className="label mb-2">Pass and play · 1–6 players</h2>
       <nav aria-label="Games" className="space-y-2.5">

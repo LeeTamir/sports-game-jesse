@@ -15,3 +15,12 @@ ALLOWED_ORIGINS = "https://spriviagames.com,https://www.spriviagames.com,https:/
 binding = "DB"
 database_name = "box-score-daily"
 database_id = "00000000-0000-0000-0000-000000000000"
+
+# online parties: one Durable Object per room code (src/party.ts)
+[[durable_objects.bindings]]
+name = "PARTY"
+class_name = "PartyRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PartyRoom"]
