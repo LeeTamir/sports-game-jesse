@@ -147,11 +147,10 @@ export function Draft({
   const recorded = useRef(false)
 
   useEffect(() => setAmount(can.minBid), [can.minBid, a?.turn])
-  const me = online ? online.me : null
+  // the court follows the action: the manager on the clock, then the buyer after a sale
   useEffect(() => {
-    // online, your own lineup (what you still need) unless you're watching
-    if (a?.turn != null) setView(me != null && me >= 0 ? me : a.turn)
-  }, [a?.turn, me])
+    if (a?.turn != null) setView(a.turn)
+  }, [a?.turn])
   // after a sale, show the buyer's lineup so the new player is visible on the court
   useEffect(() => {
     if (state.phase === 'sold' && state.lastResult?.winner != null) setView(state.lastResult.winner)
@@ -196,6 +195,8 @@ export function Draft({
       <p className="rounded-2xl bg-fill py-3.5 text-center text-[15px] text-dim">Waiting for {online.hostName} to bring out the next player…</p>
     )
   const vm = state.managers[view]
+  // whose money the bidding card shows: yours online, the bidder's on one phone
+  const moneyFor = online ? (online.me >= 0 ? online.me : null) : (a?.turn ?? null)
 
   return (
     <div className="space-y-3">
@@ -269,6 +270,14 @@ export function Draft({
                 {config.managers[a.claimant].name} is out of money and gets this {a.slot} free unless someone pays $1.
               </p>
             )}
+            {moneyFor != null && (
+              <Money
+                budget={state.managers[moneyFor].budget}
+                held={a.highBidder === moneyFor && a.claimant !== moneyFor ? (a.high ?? 0) : 0}
+                preview={myTurn && turn && can.bid && Number.isFinite(amount) ? amount : null}
+                label={online ? 'Your money' : `${config.managers[moneyFor].name}’s money`}
+              />
+            )}
             {turn && myTurn && (
               <>
                 {can.bid && (
@@ -335,21 +344,13 @@ export function Draft({
       </section>
 
       <div className="flex items-center justify-between gap-2 pt-2">
-        <div role="tablist" aria-label="Lineups" className="flex max-w-[60%] gap-1 overflow-x-auto rounded-[10px] bg-control p-[3px]">
-          {config.managers.map((m, i) => (
-            <button
-              key={i}
-              role="tab"
-              aria-selected={view === i}
-              onClick={() => setView(i)}
-              className={`flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm ${view === i ? 'bg-surface font-semibold shadow-[0_1px_3px_rgb(0_0_0/0.12)] dark:bg-[#2c2c31]' : 'text-dim'}`}
-            >
-              <Dot color={m.color} />
-              {m.name}
-            </button>
-          ))}
-        </div>
-        <span className="tabnum text-right text-[13px] text-dim">
+        <motion.span key={view} initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} className="flex min-w-0 items-center gap-2 text-[15px] font-semibold">
+          <Dot color={config.managers[view].color} />
+          <span className="truncate">
+            {config.managers[view].name}’s team{online && view === online.me ? ' (you)' : ''}
+          </span>
+        </motion.span>
+        <span className="tabnum shrink-0 text-right text-[13px] text-dim">
           {teamRating(state, view)} rating · ${vm.budget} · {vm.passes} {vm.passes === 1 ? 'pass' : 'passes'}
         </span>
       </div>
@@ -470,6 +471,31 @@ export function BidResults({
           </Button>
         </div>
       )}
+    </div>
+  )
+}
+
+/** Money for the bidder: what's left, and as the bid changes, what winning at that price would leave. */
+function Money({ budget, held, preview, label }: { budget: number; held: number; preview: number | null; label: string }) {
+  const left = preview != null ? Math.max(0, budget - preview) : budget - held
+  const note = preview != null ? ' if you win' : held ? ` · $${held} held on the high bid` : ''
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-xl bg-fill px-3.5 py-2.5" aria-live="polite">
+      <span className="min-w-0 text-[13px] text-dim">
+        {label}
+        {note}
+      </span>
+      <span className="tabnum flex shrink-0 items-baseline gap-1.5 text-[22px] font-semibold tracking-tight">
+        {preview != null && (
+          <>
+            <span className="text-[17px] font-medium text-dim">${budget}</span>
+            <span className="text-[15px] text-dim">→</span>
+          </>
+        )}
+        <motion.span key={left} initial={{ opacity: 0.4, y: -3 }} animate={{ opacity: 1, y: 0 }} className={preview != null ? 'text-accent' : ''}>
+          ${left}
+        </motion.span>
+      </span>
     </div>
   )
 }
