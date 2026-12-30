@@ -1,0 +1,10 @@
+@font-face { font-family: Geist; src: url('../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2'); font-weight: 100 900; }
+* { margin: 0; box-sizing: border-box; }
+html, body { width: 1200px; height: 630px; }
+body { background: #111111; color: #f2f2f0; font-family: Geist, sans-serif; padding: 72px 80px; position: relative; overflow: hidden; -webkit-font-smoothing: antialiased; }
+.brand { display: flex; align-items: center; gap: 18px; font-size: 40px; font-weight: 600; letter-spacing: -0.02em; }
+.brand svg { width: 60px; height: 60px; }
+h1 { font-size: 84px; line-height: 1.02; font-weight: 700; letter-spacing: -0.045em; margin-top: 64px; }
+h1 .dim { color: #8a8a86; }
+p { font-size: 32px; color: #a3a39f; margin-top: 26px; letter-spacing: -0.01em; }
+.glow { position: absolute; right: -160px; top: -160px; width: 620px; height: 620px; border-radius: 50%; background: radial-gradient(circle, rgba(232,93,31,0.22), rgba(232,93,31,0) 65%); }

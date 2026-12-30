@@ -1,6 +1,6 @@
 import { motion } from 'motion/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Missing, useAsync } from '../components/DailyBits'
 import { SpinReels } from '../components/Moments'
 import { PlayerSearch } from '../components/PlayerSearch'
@@ -36,7 +36,16 @@ import { DeepCutPlay, type Game as DeepCutGame } from './DeepCut'
  * at once) and Deep Cut (turns, with an optional timer).
  */
 export default function PartyPage() {
-  const { code: raw } = useParams()
+  const params = useParams()
+  // invite links are /party/?code=K7QM2 (a real page, so message apps show a preview); in-app links /party/K7QM2
+  const [search] = useSearchParams()
+  const raw = params.code ?? search.get('code') ?? undefined
+  useEffect(() => {
+    document.title = 'Sprivia party'
+    return () => {
+      document.title = 'Sprivia Games'
+    }
+  }, [])
   if (!partyEnabled) return <Missing title="Online play is off" text="This build of the site has no game server. Pass-and-play still works." />
   if (!raw) return <CreateParty />
   const code = raw.toUpperCase()
@@ -268,12 +277,15 @@ function Lobby({ room, you, send, onLeave }: { room: RoomSnapshot; you: string; 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host, league.status, game, mine[game].league])
 
-  const url = `${siteUrl()}/party/${room.code}`
+  const url = `${siteUrl()}/party/?code=${room.code}`
+  const me = room.members.find((m) => m.id === you)?.name
   const invite = async () => {
     const nav = navigator as Navigator & { share?: (d: { title?: string; text?: string; url?: string }) => Promise<void> }
     if (nav.share && matchMedia('(pointer: coarse)').matches) {
       try {
-        await nav.share({ title: 'Sprivia party', text: `Join my Sprivia party (code ${room.code})`, url })
+        const who = host ? (me ?? 'I') : `${hostName(room)}’s party`
+        const text = host ? `${who} invited you to play ${GAME_NAME[game]} on Sprivia. Code ${room.code}.` : `Join ${who} on Sprivia: ${GAME_NAME[game]}. Code ${room.code}.`
+        await nav.share({ title: 'Sprivia party', text, url })
         return
       } catch {
         // cancelled: copy instead
@@ -313,7 +325,9 @@ function Lobby({ room, you, send, onLeave }: { room: RoomSnapshot; you: string; 
       <div className="card mt-4 flex items-center gap-3 p-4">
         <div className="min-w-0 flex-1">
           <p className="text-[15px] font-semibold">Invite friends</p>
-          <p className="mt-0.5 truncate text-[13px] text-dim">{url.replace(/^https?:\/\//, '')}</p>
+          <p className="mt-0.5 truncate text-[13px] text-dim">
+            {siteUrl().replace(/^https?:\/\//, '')} · code <span className="tabnum font-medium tracking-[0.12em] text-ink">{room.code}</span>
+          </p>
         </div>
         <Button onClick={invite} className="shrink-0">
           {shared ?? 'Share link'}
