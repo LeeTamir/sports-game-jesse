@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Court } from '../components/Court'
 import { FlipCard } from '../components/Moments'
 import { Avatar } from '../components/PlayerBits'
@@ -9,22 +9,22 @@ import { ShareCard } from '../components/ShareCard'
 import { BottomBar, Button, Dot, ErrorBox, ListGroup, Spinner, TopBar } from '../components/ui'
 import { loadBidPool, loadPlayers } from '../data/loader'
 import type { BidPoolFile, League, PlayerInfo } from '../data/types'
-import { act, allowed, bidStandings, continueDraft, currentHint, initBidFive, PASSES, teamRating, type BidState, type HintKind, type PoolKind } from '../engine/bidfive'
+import { act, allowed, bidStandings, continueDraft, currentHint, initBidFive, PASSES, teamRating, type BidAction, type BidState, type HintKind, type PoolKind } from '../engine/bidfive'
 import { randomSeed } from '../engine/rng'
 import type { GamePlayer } from '../engine/types'
 import { ratingTone, type ResultModel } from '../lib/results'
 import { recordGame, store } from '../lib/storage'
 
-interface Setup {
+export interface Setup {
   league: League
   pool: PoolKind
   hint: HintKind
   budget: number
 }
 
-const BUDGETS = [5, 10, 25, 50, 100, 150, 200, 300, 500]
-const shownKey = (s: Pick<Setup, 'league' | 'pool'>) => `bid.shown.${s.league}.${s.pool}`
-const cluesKey = (l: League) => `bid.clues.${l}`
+export const BUDGETS = [5, 10, 25, 50, 100, 150, 200, 300, 500]
+export const shownKey = (s: Pick<Setup, 'league' | 'pool'>) => `bid.shown.${s.league}.${s.pool}`
+export const cluesKey = (l: League) => `bid.clues.${l}`
 
 export default function BidFivePage() {
   const [setup, setSetup] = useState<Setup>(() => store.get<Setup>('bid.setup', { league: 'nba', pool: 'alltime', hint: 'clues', budget: 100 }))
@@ -109,7 +109,35 @@ export default function BidFivePage() {
   )
 }
 
-function Draft({ state, setState, players, onExit, onAgain }: { state: BidState; setState: (s: BidState) => void; players: Map<string, PlayerInfo> | null; onExit: () => void; onAgain: () => void }) {
+/** Online play: moves go to the party, the controls show only on your turn, and only the host moves on. */
+export interface OnlineDraft {
+  /** your manager index, or -1 when watching */
+  me: number
+  host: boolean
+  hostName: string
+  /** whose turn, with the countdown */
+  banner?: ReactNode
+  onAct: (a: BidAction) => void
+  onNext: () => void
+}
+
+export function Draft({
+  state,
+  setState,
+  players,
+  onExit,
+  onAgain,
+  online,
+  renderResults,
+}: {
+  state: BidState
+  setState: (s: BidState) => void
+  players: Map<string, PlayerInfo> | null
+  onExit: () => void
+  onAgain: () => void
+  online?: OnlineDraft
+  renderResults?: (s: BidState) => ReactNode
+}) {
   const { config } = state
   const a = state.auction
   const can = allowed(state)
@@ -119,9 +147,11 @@ function Draft({ state, setState, players, onExit, onAgain }: { state: BidState;
   const recorded = useRef(false)
 
   useEffect(() => setAmount(can.minBid), [can.minBid, a?.turn])
+  const me = online ? online.me : null
   useEffect(() => {
-    if (a?.turn != null) setView(a.turn)
-  }, [a?.turn])
+    // online, your own lineup (what you still need) unless you're watching
+    if (a?.turn != null) setView(me != null && me >= 0 ? me : a.turn)
+  }, [a?.turn, me])
   // after a sale, show the buyer's lineup so the new player is visible on the court
   useEffect(() => {
     if (state.phase === 'sold' && state.lastResult?.winner != null) setView(state.lastResult.winner)
@@ -137,7 +167,7 @@ function Draft({ state, setState, players, onExit, onAgain }: { state: BidState;
     }
   }, [state, config])
 
-  if (state.phase === 'over') return <BidResults state={state} players={players} onAgain={onAgain} onExit={onExit} />
+  if (state.phase === 'over') return renderResults?.(state) ?? <BidResults state={state} players={players} onAgain={onAgain} onExit={onExit} />
 
   const cardId = a?.cardId ?? state.lastResult?.cardId
   const card = cardId ? state.cards[cardId] : undefined
@@ -148,16 +178,28 @@ function Draft({ state, setState, players, onExit, onAgain }: { state: BidState;
   const high = a?.highBidder != null ? config.managers[a.highBidder] : undefined
   const sitting = a ? config.managers.filter((_, i) => !a.participants.includes(i)) : []
   const photo = card ? players?.get(card.id) : undefined
-  const doAct = (action: Parameters<typeof act>[1]) => {
+  const doAct = (action: BidAction) => {
     const r = act(state, action)
     setError(r.error ?? null)
-    setState(r.state)
+    if (online) {
+      if (!r.error) online.onAct(action)
+    } else setState(r.state)
   }
+  const myTurn = !online || (a?.turn != null && a.turn === online.me)
+  const next = () => (online ? online.onNext() : setState(continueDraft(state)))
+  const nextButton =
+    !online || online.host ? (
+      <Button size="lg" className="w-full" autoFocus onClick={next}>
+        Next player
+      </Button>
+    ) : (
+      <p className="rounded-2xl bg-fill py-3.5 text-center text-[15px] text-dim">Waiting for {online.hostName} to bring out the next player…</p>
+    )
   const vm = state.managers[view]
 
   return (
     <div className="space-y-3">
-      <TopBar back={() => confirm('Quit this draft?') && onExit()} backLabel="Quit draft" right={`${config.league.toUpperCase()} ${config.pool === 'alltime' ? 'all-time' : 'current'} · $${config.budget} each`} />
+      <TopBar back={online ? onExit : () => confirm('Quit this draft?') && onExit()} backLabel={online ? 'Leave party' : 'Quit draft'} right={`${config.league.toUpperCase()} ${config.pool === 'alltime' ? 'all-time' : 'current'} · $${config.budget} each`} />
 
       {card && (
         <FlipCard
@@ -204,6 +246,8 @@ function Draft({ state, setState, players, onExit, onAgain }: { state: BidState;
         />
       )}
 
+      {online?.banner && state.phase === 'auction' && online.banner}
+
       <section className="card space-y-3 p-3.5" aria-live="polite">
         {state.phase === 'auction' && a && (
           <>
@@ -213,7 +257,7 @@ function Draft({ state, setState, players, onExit, onAgain }: { state: BidState;
                 <b className="tabnum text-[22px] font-semibold text-ink">{a.high == null ? '—' : `$${a.high}`}</b> {high?.name}
                 {a.claimant != null && a.claimant === a.highBidder ? ' (free)' : ''}
               </span>
-              {turn && (
+              {turn && !online?.banner && (
                 <span className="flex shrink-0 items-center gap-1.5 text-[15px] font-semibold">
                   <Dot color={turn.color} />
                   {turn.name}’s turn
@@ -225,7 +269,7 @@ function Draft({ state, setState, players, onExit, onAgain }: { state: BidState;
                 {config.managers[a.claimant].name} is out of money and gets this {a.slot} free unless someone pays $1.
               </p>
             )}
-            {turn && (
+            {turn && myTurn && (
               <>
                 {can.bid && (
                   <div className="flex items-center gap-2">
@@ -264,7 +308,7 @@ function Draft({ state, setState, players, onExit, onAgain }: { state: BidState;
                     </Button>
                   )}
                 </div>
-                {a.high == null && !can.pass && <p className="text-sm text-dim">No passes left, so {turn.name} must bid at least $1.</p>}
+                {a.high == null && !can.pass && <p className="text-sm text-dim">No passes left, so {online ? 'you' : turn.name} must bid at least $1.</p>}
               </>
             )}
             {error && <p className="text-sm text-bad">{error}</p>}
@@ -277,9 +321,7 @@ function Draft({ state, setState, players, onExit, onAgain }: { state: BidState;
             <p className="text-[15px]">
               <b className="font-semibold">{winner?.name}</b> gets {card?.name} for <b className="font-semibold">${state.lastResult.price}</b>.
             </p>
-            <Button size="lg" className="w-full" autoFocus onClick={() => setState(continueDraft(state))}>
-              Next player
-            </Button>
+            {nextButton}
           </motion.div>
         )}
         {state.phase === 'discarded' && (
@@ -287,9 +329,7 @@ function Draft({ state, setState, players, onExit, onAgain }: { state: BidState;
             <p className="text-[15px]">
               Everyone passed on <b className="font-semibold">{card?.name}</b>, so they’re off the board.
             </p>
-            <Button size="lg" className="w-full" autoFocus onClick={() => setState(continueDraft(state))}>
-              Next player
-            </Button>
+            {nextButton}
           </div>
         )}
       </section>
@@ -342,7 +382,22 @@ function AuctionLog({ state }: { state: BidState }) {
   )
 }
 
-function BidResults({ state, players, onAgain, onExit }: { state: BidState; players: Map<string, PlayerInfo> | null; onAgain: () => void; onExit: () => void }) {
+export function BidResults({
+  state,
+  players,
+  onAgain,
+  onExit,
+  backLabel = 'Back to setup',
+  actions,
+}: {
+  state: BidState
+  players: Map<string, PlayerInfo> | null
+  onAgain: () => void
+  onExit: () => void
+  backLabel?: string
+  /** replaces Draft again / Change setup (online: the party's buttons) */
+  actions?: ReactNode
+}) {
   const order = bidStandings(state)
   const { config } = state
   const model: ResultModel = {
@@ -367,7 +422,7 @@ function BidResults({ state, players, onAgain, onExit }: { state: BidState; play
   }
   return (
     <div className="space-y-5">
-      <TopBar back={onExit} backLabel="Back to setup" right="Draft complete" />
+      <TopBar back={onExit} backLabel={backLabel} right="Draft complete" />
       <div>
         <h1 className="title text-[30px] leading-tight">{order[0].name} wins</h1>
         <p className="mt-1 text-dim">
@@ -405,14 +460,16 @@ function BidResults({ state, players, onAgain, onExit }: { state: BidState; play
         </section>
       ))}
       <ShareCard model={model} />
-      <div className="grid grid-cols-2 gap-2">
-        <Button size="lg" onClick={onAgain}>
-          Draft again
-        </Button>
-        <Button size="lg" variant="secondary" onClick={onExit}>
-          Change setup
-        </Button>
-      </div>
+      {actions ?? (
+        <div className="grid grid-cols-2 gap-2">
+          <Button size="lg" onClick={onAgain}>
+            Draft again
+          </Button>
+          <Button size="lg" variant="secondary" onClick={onExit}>
+            Change setup
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

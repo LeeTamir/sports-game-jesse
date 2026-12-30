@@ -10,11 +10,12 @@ import { ShareCard } from '../components/ShareCard'
 import { BottomBar, Button, Dot, ErrorBox, ListGroup, Segmented, Spinner, TopBar } from '../components/ui'
 import { frozenRanking } from '../daily/frozen'
 import { deviceId } from '../daily/progress'
-import { loadSeason, loadSeasons } from '../data/loader'
+import { loadPlayers, loadSeason, loadSeasons } from '../data/loader'
 import { buildRanking, seasonRangeLabel, type Ranking } from '../data/rankings'
 import { statTitle, type Basis } from '../data/stats'
 import type { PlayerInfo } from '../data/types'
 import { useLeague, type LeagueData } from '../data/useLeague'
+import { PASSES, type BidAction } from '../engine/bidfive'
 import { DEPTHS, standings as dcStandings, STRIKES } from '../engine/deepcut'
 import { RANK_POOLS, ROUND_RANGE, roundKey, rouletteStandings } from '../engine/roulette'
 import { deepCutTone, rouletteTone, type ResultModel } from '../lib/results'
@@ -25,15 +26,18 @@ import { CODE_RE, NAME_MAX, PARTY_MAX, type Member, type RoomSnapshot } from '..
 import { guessGroup, replayRoulette, type RouletteStart } from '../party/roulette'
 import { buildRouletteStart } from '../party/startRoulette'
 import { buildDeepCutStart } from '../party/startDeepCut'
+import { buildBidStart } from '../party/startBidFive'
+import { replayBid, type BidMove, type BidStart, type OnlineBidSetup } from '../party/bidfive'
 import { replayDeepCut, TIMERS, type DeepCutStart, type OnlineDeepCutSetup } from '../party/deepcut'
 import { useParty } from '../party/useParty'
 import { basisOf, combos, playedCosts, Reveal, RoundProgress, type Game, type Setup } from './Roulette'
 import { DeepCutPlay, type Game as DeepCutGame } from './DeepCut'
+import { BidResults, BUDGETS, cluesKey, Draft, shownKey } from './BidFive'
 
 /**
  * Online parties: /party to start one, /party/:code to join. Each person plays on their own phone;
  * the room (worker/src/party.ts) keeps everyone in step. Rank Roulette (everyone guesses each round
- * at once) and Deep Cut (turns, with an optional timer).
+ * at once), Deep Cut and Blind Bid Five (turns, with an optional timer).
  */
 export default function PartyPage() {
   const params = useParams()
@@ -94,7 +98,7 @@ function CreateParty() {
     <div>
       <TopBar back="/" backLabel="Back to games" />
       <h1 className="title mt-1 text-[30px] leading-tight">Online party</h1>
-      <p className="mt-1.5 mb-6 text-dim">Everyone plays on their own phone. Start a party and send the link. Play Rank Roulette, where everyone guesses each round at once, or Deep Cut, taking turns against the clock.</p>
+      <p className="mt-1.5 mb-6 text-dim">Everyone plays on their own phone. Start a party and send the link. Play Rank Roulette (everyone guesses each round at once), Deep Cut (take turns naming players) or Blind Bid Five (bid on mystery players for your starting five).</p>
       <NameField value={name} onChange={setName} autoFocus={!name} />
       {err && <p className="mt-3 text-sm text-bad">{err}</p>}
       <Button size="lg" className="mt-4 w-full" disabled={busy || !name.trim()} onClick={create}>
@@ -200,6 +204,8 @@ function Room({ code, name }: { code: string; name: string }) {
         <OnlineRoulette room={room} you={you} send={party.send} onLeave={leave} />
       ) : room.phase === 'playing' && room.start?.kind === 'deepcut' ? (
         <OnlineDeepCut room={room} you={you} send={party.send} onLeave={leave} offset={party.offset} />
+      ) : room.phase === 'playing' && room.start?.kind === 'bidfive' ? (
+        <OnlineBidFive room={room} you={you} send={party.send} onLeave={leave} offset={party.offset} />
       ) : (
         <Lobby room={room} you={you} send={party.send} onLeave={leave} />
       )}
@@ -216,27 +222,32 @@ const hostName = (room: RoomSnapshot) => room.members.find((m) => m.id === room.
 const DEFAULT_SETUP: Setup = { league: 'nba', from: 0, to: 0, stat: 'random', basis: 'pergame', pool: 25, rounds: 5 }
 const DEFAULT_DC: OnlineDeepCutSetup = { league: 'nba', from: 0, to: 0, stat: 'pts', basis: 'pergame', mode: 'sum', depth: 50, showValues: false, timer: 0 }
 
-type PartyGame = 'roulette' | 'deepcut'
-const GAME_NAME: Record<PartyGame, string> = { roulette: 'Rank Roulette', deepcut: 'Deep Cut' }
+const DEFAULT_BID: OnlineBidSetup = { league: 'nba', pool: 'alltime', hint: 'clues', budget: 100, timer: 0 }
+
+type PartyGame = 'roulette' | 'deepcut' | 'bidfive'
+const GAMES: PartyGame[] = ['roulette', 'deepcut', 'bidfive']
+const GAME_NAME: Record<PartyGame, string> = { roulette: 'Rank Roulette', deepcut: 'Deep Cut', bidfive: 'Blind Bid Five' }
+const GAME_TAB: Record<PartyGame, string> = { roulette: 'Roulette', deepcut: 'Deep Cut', bidfive: 'Bid Five' }
 
 /** The host's choices for every game, so switching games keeps each one's settings. */
 interface PartySettings {
   game: PartyGame
   roulette: Setup
   deepcut: OnlineDeepCutSetup
+  bidfive: OnlineBidSetup
 }
 
 function readSettings(raw: unknown): PartySettings | null {
   if (!raw || typeof raw !== 'object') return null
   const o = raw as Partial<PartySettings>
-  if (o.game === 'roulette' || o.game === 'deepcut') return { game: o.game, roulette: o.roulette ?? DEFAULT_SETUP, deepcut: o.deepcut ?? DEFAULT_DC }
+  if (o.game && GAMES.includes(o.game)) return { game: o.game, roulette: o.roulette ?? DEFAULT_SETUP, deepcut: o.deepcut ?? DEFAULT_DC, bidfive: o.bidfive ?? DEFAULT_BID }
   // the first build sent Roulette's settings on their own
-  return { game: 'roulette', roulette: raw as Setup, deepcut: DEFAULT_DC }
+  return { game: 'roulette', roulette: raw as Setup, deepcut: DEFAULT_DC, bidfive: DEFAULT_BID }
 }
 
 function Lobby({ room, you, send, onLeave }: { room: RoomSnapshot; you: string; send: Send; onLeave: () => void }) {
   const host = room.hostId === you
-  const [mine, setMine] = useState<PartySettings>(() => readSettings(room.settings) ?? store.get<PartySettings>('party.settings', { game: 'roulette', roulette: DEFAULT_SETUP, deepcut: DEFAULT_DC }))
+  const [mine, setMine] = useState<PartySettings>(() => readSettings(room.settings) ?? readSettings(store.get<PartySettings | null>('party.settings', null)) ?? { game: 'roulette', roulette: DEFAULT_SETUP, deepcut: DEFAULT_DC, bidfive: DEFAULT_BID })
   const settings = host ? mine : readSettings(room.settings)
   const game = settings?.game ?? 'roulette'
   const league = useLeague(settings ? settings[game].league : 'nba')
@@ -257,14 +268,19 @@ function Lobby({ room, you, send, onLeave }: { room: RoomSnapshot; you: string; 
   }, [host, room.settings])
   const updateRoulette = (patch: Partial<Setup>) => publish({ ...mine, roulette: { ...mine.roulette, ...patch } })
   const updateDeepCut = (patch: Partial<OnlineDeepCutSetup>) => publish({ ...mine, deepcut: { ...mine.deepcut, ...patch } })
+  const updateBid = (patch: Partial<OnlineBidSetup>) => publish({ ...mine, bidfive: { ...mine.bidfive, ...patch } })
 
   // the host fills in a season range the league actually has, and tells everyone
   useEffect(() => {
     if (!host || league.status !== 'ready') return
+    if (game === 'bidfive') {
+      if (!room.settings) send({ type: 'settings', settings: mine })
+      return
+    }
     const ss = league.data.meta.seasons
     const lo = ss[0].season
     const hi = ss[ss.length - 1].season
-    const cur = mine[game]
+    const cur = mine[game] as Setup | OnlineDeepCutSetup
     if (cur.from && cur.from >= lo && cur.to <= hi) {
       if (!room.settings || !readSettings(room.settings)?.deepcut) send({ type: 'settings', settings: mine })
       return
@@ -307,7 +323,8 @@ function Lobby({ room, you, send, onLeave }: { room: RoomSnapshot; you: string; 
     setErr(null)
     try {
       const players = online.map(({ id, name, color }) => ({ id, name, color }))
-      const next = game === 'roulette' ? await buildRouletteStart(mine.roulette, data, players) : await buildDeepCutStart(mine.deepcut, data, players)
+      const next =
+        game === 'roulette' ? await buildRouletteStart(mine.roulette, data, players) : game === 'deepcut' ? await buildDeepCutStart(mine.deepcut, data, players) : await buildBidStart(mine.bidfive, players)
       send({ type: 'start', start: next })
     } catch (e) {
       setErr(e)
@@ -350,7 +367,7 @@ function Lobby({ room, you, send, onLeave }: { room: RoomSnapshot; you: string; 
             className="mb-4"
             value={game}
             onChange={(g) => publish({ ...mine, game: g })}
-            options={(['roulette', 'deepcut'] as const).map((g) => ({ value: g, label: GAME_NAME[g] }))}
+            options={GAMES.map((g) => ({ value: g, label: GAME_TAB[g] }))}
           />
         )}
         {!settings || league.status !== 'ready' ? (
@@ -361,11 +378,18 @@ function Lobby({ room, you, send, onLeave }: { room: RoomSnapshot; you: string; 
           ) : (
             <SettingsSummary setup={settings.roulette} data={league.data} />
           )
+        ) : game === 'deepcut' ? (
+          host ? (
+            <DeepCutSettings setup={settings.deepcut} data={league.data} onChange={updateDeepCut} />
+          ) : (
+            <SummaryCard text={deepCutSummary(settings.deepcut, league.data)} notes={deepCutNotes(settings.deepcut)} />
+          )
         ) : host ? (
-          <DeepCutSettings setup={settings.deepcut} data={league.data} onChange={updateDeepCut} />
+          <BidSettings setup={settings.bidfive} onChange={updateBid} />
         ) : (
-          <SummaryCard text={deepCutSummary(settings.deepcut, league.data)} notes={deepCutNotes(settings.deepcut)} />
+          <SummaryCard text={bidSummary(settings.bidfive)} notes={bidNotes(settings.bidfive)} />
         )}
+        {game === 'bidfive' && online.length < 2 && <p className="mt-2 ml-1 text-[13px] text-dim">Blind Bid Five needs at least 2 players.</p>}
         {!host && <p className="mt-2 ml-1 text-[13px] text-dim">{hostName(room)} picks the game and settings.</p>}
       </div>
       {err != null && <ErrorBox error={err} />}
@@ -375,11 +399,11 @@ function Lobby({ room, you, send, onLeave }: { room: RoomSnapshot; you: string; 
           <Button
             size="lg"
             className="w-full justify-between"
-            disabled={busy || league.status !== 'ready' || !settings || (game === 'deepcut' && league.status === 'ready' && !dcStatOk(league.data))}
+            disabled={busy || league.status !== 'ready' || !settings || (game === 'deepcut' && league.status === 'ready' && !dcStatOk(league.data)) || (game === 'bidfive' && online.length < 2)}
             onClick={() => league.status === 'ready' && start(league.data)}
           >
-            <span>{busy ? (game === 'deepcut' ? 'Building the list…' : 'Spinning up…') : `Start ${GAME_NAME[game]}`}</span>
-            <span className="text-sm font-normal opacity-60">
+            <span className="truncate">{busy ? (game === 'deepcut' ? 'Building the list…' : game === 'bidfive' ? 'Dealing…' : 'Spinning up…') : `Start ${GAME_NAME[game]}`}</span>
+            <span className="shrink-0 text-sm font-normal opacity-60">
               {online.length} {online.length === 1 ? 'player' : 'players'}
             </span>
           </Button>
@@ -502,6 +526,57 @@ function DeepCutSettings({ setup, data, onChange }: { setup: OnlineDeepCutSetup;
             { value: 'off', label: 'Off' },
             { value: 'on', label: 'Show stat values', note: 'Each empty slot shows the number to aim for' },
           ]}
+        />
+      </ListGroup>
+    </div>
+  )
+}
+
+function bidSummary(setup: OnlineBidSetup) {
+  return (
+    <>
+      Each manager gets <U>${setup.budget}</U> to draft a starting five of <U>{setup.pool === 'alltime' ? 'all-time' : 'current'}</U> <U>{setup.league.toUpperCase()}</U> players, hinted by{' '}
+      <U>{setup.hint === 'stat' ? 'their best season' : 'trivia clues'}</U>. Bid in turns{setup.timer ? (
+        <>
+          , <U>{setup.timer} seconds</U> each
+        </>
+      ) : null}
+      .
+    </>
+  )
+}
+const bidNotes = (setup: OnlineBidSetup) => [`About $${Math.max(1, Math.round(setup.budget / 5))} per position`, `${PASSES} passes each`, 'Highest total rating wins']
+
+function BidSettings({ setup, onChange }: { setup: OnlineBidSetup; onChange: (p: Partial<OnlineBidSetup>) => void }) {
+  return (
+    <div className="space-y-4">
+      <LeagueSwitch value={setup.league} onChange={(league) => onChange({ league })} />
+      <SummaryCard text={bidSummary(setup)} notes={bidNotes(setup)} />
+      <ListGroup footer={setup.league === 'nfl' && setup.pool === 'alltime' ? 'NFL stats start in 1999, so all-time means 1999 on.' : undefined}>
+        <ChoiceRow label="Budget" title="Budget per manager" value={setup.budget} onChange={(budget) => onChange({ budget })} options={BUDGETS.map((b) => ({ value: b, label: `$${b}` }))} />
+        <ChoiceRow
+          label="Player pool"
+          value={setup.pool}
+          onChange={(pool) => onChange({ pool })}
+          options={[
+            { value: 'alltime', label: 'All-time', note: setup.league === 'nba' ? 'Every era since 1950-51' : 'Every season since 1999' },
+            { value: 'current', label: 'Current', note: 'Players active this season' },
+          ]}
+        />
+        <ChoiceRow
+          label="Hints"
+          value={setup.hint}
+          onChange={(hint) => onChange({ hint })}
+          options={[
+            { value: 'clues', label: 'Trivia clues', note: 'A different clue each time a player comes up' },
+            { value: 'stat', label: 'Best-season stat line', note: 'Their best season’s numbers' },
+          ]}
+        />
+        <ChoiceRow
+          label="Turn timer"
+          value={setup.timer}
+          onChange={(timer) => onChange({ timer })}
+          options={TIMERS.map((t) => ({ value: t, label: t ? `${t} seconds` : 'Off', note: t ? 'Out of time: drop out, pass, or bid the minimum' : 'The host can skip someone who’s gone' }))}
         />
       </ListGroup>
     </div>
@@ -995,6 +1070,80 @@ function OnlineDeepCutResults({ game, room, you, send, onLeave }: { game: DeepCu
           </Button>
         </div>
       )}
+    </div>
+  )
+}
+
+// --- Blind Bid Five
+
+function OnlineBidFive({ room, you, send, onLeave, offset }: { room: RoomSnapshot; you: string; send: Send; onLeave: () => void; offset: number }) {
+  const start = room.start as BidStart
+  const setup = start.setup
+  const [photos, setPhotos] = useState<Map<string, PlayerInfo> | null>(null)
+  useEffect(() => {
+    loadPlayers(setup.league).then(setPhotos, () => setPhotos(new Map()))
+  }, [setup.league])
+  const { state, moves, turnStart } = useMemo(() => replayBid(start, room.log, room.startedAt ?? 0), [start, room.log, room.startedAt])
+
+  // like a one-phone draft: the next draft on this phone skips these players and moves on to fresh clues
+  const over = state.phase === 'over'
+  useEffect(() => {
+    if (!over) return
+    store.set(shownKey(setup), state.shown)
+    store.set(cluesKey(setup.league), { ...store.get<Record<string, number>>(cluesKey(setup.league), {}), ...state.clueHistory })
+  }, [over, setup, state.shown, state.clueHistory])
+
+  const host = room.hostId === you
+  const me = start.players.findIndex((p) => p.id === you)
+  const a = state.auction
+  const current = state.phase === 'auction' && a?.turn != null ? start.players[a.turn] : null
+  const banner = current && (
+    <TurnBanner
+      key={moves}
+      mine={a!.turn === me}
+      name={current.name}
+      color={current.color}
+      offline={!(room.members.find((m) => m.id === current.id)?.online ?? false)}
+      watching={me < 0}
+      deadline={setup.timer ? turnStart + setup.timer * 1000 : null}
+      limit={setup.timer * 1000}
+      offset={offset}
+      onExpire={me >= 0 ? () => send({ type: 'act', payload: { t: 'timeout', n: moves } }) : undefined}
+      onSkip={host && a!.turn !== me ? () => confirm(`Skip ${current.name}’s turn? They drop out, pass, or bid the minimum.`) && send({ type: 'host-act', payload: { t: 'skip', n: moves } }) : undefined}
+    />
+  )
+  const toMove = (action: BidAction): BidMove => (action.type === 'bid' ? { t: 'bid', n: moves, amount: action.amount } : { t: action.type, n: moves })
+
+  return (
+    <Draft
+      state={state}
+      setState={() => {}}
+      players={photos}
+      onExit={onLeave}
+      onAgain={() => {}}
+      online={{ me, host, hostName: hostName(room), banner, onAct: (action) => send({ type: 'act', payload: toMove(action) }), onNext: () => send({ type: 'host-act', payload: { t: 'next', n: moves } }) }}
+      renderResults={(s) => <BidResults state={s} players={photos} onAgain={() => {}} onExit={onLeave} backLabel="Leave party" actions={<PartyEndActions room={room} you={you} send={send} onLeave={onLeave} />} />}
+    />
+  )
+}
+
+/** The end of an online game: the host takes everyone back to the lobby; everyone else waits or leaves. */
+function PartyEndActions({ room, you, send, onLeave }: { room: RoomSnapshot; you: string; send: Send; onLeave: () => void }) {
+  return room.hostId === you ? (
+    <div className="grid grid-cols-2 gap-2">
+      <Button size="lg" onClick={() => send({ type: 'lobby' })}>
+        Back to lobby
+      </Button>
+      <Button size="lg" variant="secondary" onClick={onLeave}>
+        Leave party
+      </Button>
+    </div>
+  ) : (
+    <div className="space-y-2">
+      <p className="rounded-2xl bg-fill py-4 text-center text-[15px] text-dim">Waiting for {hostName(room)} to set up the next game…</p>
+      <Button size="lg" variant="secondary" className="w-full" onClick={onLeave}>
+        Leave party
+      </Button>
     </div>
   )
 }

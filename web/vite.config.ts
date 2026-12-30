@@ -22,7 +22,7 @@ function invitePage(): Plugin {
     closeBundle() {
       const html = readFileSync(join(outDir, 'index.html'), 'utf8')
       const title = 'You’re invited to a Sprivia party'
-      const description = 'Play Rank Roulette or Deep Cut with friends, each on your own phone. Tap to join.'
+      const description = 'Play Rank Roulette, Deep Cut or Blind Bid Five with friends, each on your own phone. Tap to join.'
       const tags = `<!-- og -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Sprivia" />
