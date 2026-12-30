@@ -1,5 +1,5 @@
 import { animate, AnimatePresence, motion, useMotionValue, useTransform } from 'motion/react'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { GamePlayer } from '../engine/types'
 import { Button } from './ui'
 
@@ -102,13 +102,22 @@ export function SpinReels({ seasons, season, rank, max, onDone }: { seasons: str
 }
 
 /** Card that flips from the mystery face to the revealed player. */
+/**
+ * A card that flips from front to back. The back only ever shows what was on it while it was face
+ * up: when the next card comes in and this flips back over, the old back stays until it's out of
+ * sight, so the next answer can't show through mid-flip (and isn't on the page until revealed).
+ */
 export function FlipCard({ flipped, front, back, accent = 'var(--line)' }: { flipped: boolean; front: ReactNode; back: ReactNode; accent?: string }) {
+  const [shown, setShown] = useState<{ back: ReactNode; accent: string } | null>(flipped ? { back, accent } : null)
+  // keep the face-up back current; once flipped away, hold on to it
+  if (flipped && (shown?.back !== back || shown?.accent !== accent)) setShown({ back, accent })
+  const face = flipped ? { back, accent } : shown
   return (
     <div className="relative h-44 w-full [perspective:1200px]">
       <motion.div className="relative size-full [transform-style:preserve-3d]" animate={{ rotateY: flipped ? 180 : 0 }} transition={{ type: 'spring', stiffness: 140, damping: 18 }}>
         <div className="card absolute inset-0 flex flex-col p-4 [backface-visibility:hidden]">{front}</div>
-        <div className="absolute inset-0 flex flex-col rounded-2xl border-[1.5px] bg-surface p-4 [backface-visibility:hidden] [transform:rotateY(180deg)]" style={{ borderColor: accent }}>
-          {back}
+        <div className="absolute inset-0 flex flex-col rounded-2xl border-[1.5px] bg-surface p-4 [backface-visibility:hidden] [transform:rotateY(180deg)]" style={{ borderColor: face?.accent ?? 'var(--line)' }}>
+          {face?.back}
         </div>
       </motion.div>
     </div>
