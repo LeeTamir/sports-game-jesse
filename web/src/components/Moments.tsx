@@ -101,24 +101,45 @@ export function SpinReels({ seasons, season, rank, max, onDone }: { seasons: str
   )
 }
 
-/** Card that flips from the mystery face to the revealed player. */
 /**
- * A card that flips from front to back. The back only ever shows what was on it while it was face
- * up: when the next card comes in and this flips back over, the old back stays until it's out of
- * sight, so the next answer can't show through mid-flip (and isn't on the page until revealed).
+ * A card that flips from the mystery face (front) to the revealed player (back).
+ *
+ * Two guards keep the next answer from showing:
+ * - only the side facing you is drawn: each face's visibility follows the card's own rotation, so
+ *   nothing relies on CSS backface hiding (Safari ignores it when a face has animated content, and
+ *   the far side shows through);
+ * - the back only ever holds what was on it while face up: when the next card comes in and this
+ *   flips over, the old back stays until it has turned away, then it's emptied. The next answer
+ *   isn't on the page until it's revealed.
  */
 export function FlipCard({ flipped, front, back, accent = 'var(--line)' }: { flipped: boolean; front: ReactNode; back: ReactNode; accent?: string }) {
-  const [shown, setShown] = useState<{ back: ReactNode; accent: string } | null>(flipped ? { back, accent } : null)
+  const [held, setHeld] = useState<{ back: ReactNode; accent: string } | null>(flipped ? { back, accent } : null)
   // keep the face-up back current; once flipped away, hold on to it
-  if (flipped && (shown?.back !== back || shown?.accent !== accent)) setShown({ back, accent })
-  const face = flipped ? { back, accent } : shown
+  if (flipped && (held?.back !== back || held?.accent !== accent)) setHeld({ back, accent })
+  const face = flipped ? { back, accent } : held
+
+  const rotate = useMotionValue(flipped ? 180 : 0)
+  const frontShown = useTransform(rotate, (r) => (r < 90 ? 'visible' : 'hidden'))
+  const backShown = useTransform(rotate, (r) => (r >= 90 ? 'visible' : 'hidden'))
+  useEffect(() => {
+    const controls = animate(rotate, flipped ? 180 : 0, { type: 'spring', stiffness: 140, damping: 18 })
+    // face down again: let go of the old answer
+    if (!flipped) controls.then(() => setHeld(null))
+    return () => controls.stop()
+  }, [flipped, rotate])
+
   return (
     <div className="relative h-44 w-full [perspective:1200px]">
-      <motion.div className="relative size-full [transform-style:preserve-3d]" animate={{ rotateY: flipped ? 180 : 0 }} transition={{ type: 'spring', stiffness: 140, damping: 18 }}>
-        <div className="card absolute inset-0 flex flex-col p-4 [backface-visibility:hidden]">{front}</div>
-        <div className="absolute inset-0 flex flex-col rounded-2xl border-[1.5px] bg-surface p-4 [backface-visibility:hidden] [transform:rotateY(180deg)]" style={{ borderColor: face?.accent ?? 'var(--line)' }}>
+      <motion.div className="relative size-full [transform-style:preserve-3d]" style={{ rotateY: rotate }}>
+        <motion.div className="card absolute inset-0 flex flex-col p-4 [backface-visibility:hidden] [-webkit-backface-visibility:hidden]" style={{ visibility: frontShown }}>
+          {front}
+        </motion.div>
+        <motion.div
+          className="absolute inset-0 flex flex-col rounded-2xl border-[1.5px] bg-surface p-4 [backface-visibility:hidden] [-webkit-backface-visibility:hidden] [transform:rotateY(180deg)]"
+          style={{ borderColor: face?.accent ?? 'var(--line)', visibility: backShown }}
+        >
           {face?.back}
-        </div>
+        </motion.div>
       </motion.div>
     </div>
   )
