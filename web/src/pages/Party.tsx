@@ -149,7 +149,6 @@ function JoinParty({ code }: { code: string }) {
   const [name, setName] = useState(() => joinedName(code) ?? savedName())
   // already in this party (a reload or reconnect): straight back in; otherwise pick a name first
   const [joined, setJoined] = useState(() => joinedName(code) != null)
-  const [attempt, setAttempt] = useState(0)
 
   if (info.status === 'loading') return <Spinner label="Finding the party" />
   if (info.status === 'error') {
@@ -179,20 +178,10 @@ function JoinParty({ code }: { code: string }) {
         </Button>
       </div>
     )
-  return (
-    <Room
-      key={attempt}
-      code={code}
-      name={name.trim() || savedName()}
-      onRejoin={() => {
-        setJoined(false)
-        setAttempt((n) => n + 1)
-      }}
-    />
-  )
+  return <Room code={code} name={name.trim() || savedName()} />
 }
 
-function Room({ code, name, onRejoin }: { code: string; name: string; onRejoin: () => void }) {
+function Room({ code, name }: { code: string; name: string }) {
   const [device] = useState(deviceId)
   const party = useParty(code, device, name, true)
   const navigate = useNavigate()
@@ -202,7 +191,7 @@ function Room({ code, name, onRejoin }: { code: string; name: string; onRejoin: 
     forgetJoin(code)
     navigate('/')
   }
-  // removed: no longer a member, so coming back asks for a name again
+  // removed: no longer a member. Coming back takes the code or the invite link, and asks for a name again
   useEffect(() => {
     if (party.kicked) forgetJoin(code)
   }, [party.kicked, code])
@@ -213,16 +202,9 @@ function Room({ code, name, onRejoin }: { code: string; name: string; onRejoin: 
         <TopBar back="/" backLabel="Back to games" />
         <div className="mt-10 text-center">
           <h1 className="title text-2xl">{party.fatal}</h1>
-          <div className="mt-6 flex justify-center gap-2">
-            {party.kicked && (
-              <Button size="lg" onClick={onRejoin}>
-                Join again
-              </Button>
-            )}
-            <Button size="lg" variant={party.kicked ? 'secondary' : 'primary'} onClick={() => navigate('/party')}>
-              Start a party
-            </Button>
-          </div>
+          <Button size="lg" className="mt-6" onClick={() => navigate('/party')}>
+            Start a party
+          </Button>
         </div>
       </div>
     )
