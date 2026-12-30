@@ -205,7 +205,7 @@ const hostName = (room: RoomSnapshot) => room.members.find((m) => m.id === room.
 // --- lobby
 
 const DEFAULT_SETUP: Setup = { league: 'nba', from: 0, to: 0, stat: 'random', basis: 'pergame', pool: 25, rounds: 5 }
-const DEFAULT_DC: OnlineDeepCutSetup = { league: 'nba', from: 0, to: 0, stat: 'pts', basis: 'pergame', mode: 'sum', depth: 50, showValues: false, timer: 45 }
+const DEFAULT_DC: OnlineDeepCutSetup = { league: 'nba', from: 0, to: 0, stat: 'pts', basis: 'pergame', mode: 'sum', depth: 50, showValues: false, timer: 0 }
 
 type PartyGame = 'roulette' | 'deepcut'
 const GAME_NAME: Record<PartyGame, string> = { roulette: 'Rank Roulette', deepcut: 'Deep Cut' }
